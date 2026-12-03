@@ -49,7 +49,8 @@ const SEEDS = [1, 2, 3];
 const MIN_DISTANCE_KM = 3;
 const MAX_DISTANCE_KM = 60;
 const WATER_RADIUS_M = 200;
-const WEATHER_HORIZON_DAYS = 16;
+// 14, not 16: omnitrail fetchWeather silently switches to last-year archive data beyond 14 days.
+const WEATHER_HORIZON_DAYS = 14;
 const MS_PER_DAY = 24 * 3600 * 1000;
 const WEATHER_UNAVAILABLE_NOTE =
   'Prévisions météo indisponibles : température maximale inconnue.';
@@ -232,6 +233,7 @@ export async function planOuting(
         input.station.lat,
         input.station.lon,
         new Date(startMs),
+        1, // outing day only, not the 3-day default
       );
       if (hourly.length === 0) {
         weatherNote = WEATHER_UNAVAILABLE_NOTE;
