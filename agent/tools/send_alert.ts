@@ -1,0 +1,44 @@
+import { defineTool } from 'eve/tools';
+import { always } from 'eve/tools/approval';
+import { z } from 'zod';
+import {
+  markSent,
+  requirePlan,
+  sendToSubscribers,
+  wasSent,
+} from '../../lib/club/publish';
+import { getSubscribers } from '../../lib/club/subscribers';
+
+export default defineTool({
+  description:
+    "Envoie une alerte WhatsApp aux membres du club à propos d'une sortie (train supprimé, météo, changement de lieu). Demande l'accord de l'organisateur avant l'envoi.",
+  inputSchema: z.object({
+    planId: z.string().min(1).describe('Identifiant de la sortie concernée (renvoyé par plan_outing).'),
+    text: z
+      .string()
+      .min(1)
+      .max(4096)
+      .describe('Texte de l’alerte à envoyer tel quel aux membres, en français.'),
+  }),
+  approval: {
+    request: always(),
+    prompt: () => `Envoyer cette alerte à ${getSubscribers().length} membres ?`,
+  },
+  async execute({ planId, text }, ctx) {
+    requirePlan(planId);
+    if (wasSent(planId, 'send_alert')) {
+      return { status: 'already_sent' as const, planId, recipients: [] };
+    }
+
+    const recipients = await sendToSubscribers(ctx, text);
+    markSent(planId, 'send_alert');
+    return { status: 'sent' as const, planId, recipients };
+  },
+  toModelOutput(output) {
+    const detail =
+      output.status === 'sent'
+        ? `Alerte envoyée à ${output.recipients.length} membre(s) pour la sortie ${output.planId}.`
+        : `Alerte déjà envoyée pour la sortie ${output.planId}, rien renvoyé.`;
+    return { type: 'text', value: detail };
+  },
+});
