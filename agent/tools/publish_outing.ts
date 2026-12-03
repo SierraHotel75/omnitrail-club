@@ -2,7 +2,6 @@ import { defineTool } from 'eve/tools';
 import { always } from 'eve/tools/approval';
 import { z } from 'zod';
 import { formatOutingPlan } from '../../lib/club/format';
-import type { OutingPlan } from '../../lib/club/planner';
 import {
   formatPlanDate,
   markSent,
@@ -12,9 +11,9 @@ import {
 } from '../../lib/club/publish';
 import { getPlan } from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
+import { afterPublish } from '../schedules/outing-checks';
 
-// Task 10 replaces this no-op with the dynamic checks schedules.
-export let afterPublish: (plan: OutingPlan) => Promise<void> = async () => {};
+export { afterPublish };
 
 export default defineTool({
   description:
