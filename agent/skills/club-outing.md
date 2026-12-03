@@ -22,4 +22,6 @@ description: Procédure pas à pas pour préparer, ajuster puis publier une sort
    - Utilise `boardings` pour dire où monter : la gare de départ d'abord, puis les arrêts intermédiaires avec leur heure.
    - Les quais ne figurent pas dans les horaires statiques : dis « quai affiché en gare ».
 
-7. **Publication** — Quand l'organisateur valide le plan, propose `publish_outing` avec le `planId` du dernier plan. Attends son accord explicite avant de publier.
+7. **Pacers** — Quand l'organisateur valide le plan, propose `ask_pacers` avec le `planId` avant de publier : le bot demande aux pacers disponibles du jour de valider, et `pacer_status` fait le point sur les réponses. Ne relance pas les pacers toi-même.
+
+8. **Publication** — Quand l'organisateur valide le plan, propose `publish_outing` avec le `planId` du dernier plan. Attends son accord explicite avant de publier.

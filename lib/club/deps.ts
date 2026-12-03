@@ -27,10 +27,15 @@ export type TransitDeps = {
   }) => Promise<ReturnTrain[]>;
 };
 
+export type PacersDeps = {
+  fetchPacerSheet: () => string;
+};
+
 export type ClubDeps = {
   planner: PlannerDeps;
   transit: TransitDeps;
   weather: WeatherDeps;
+  pacers: PacersDeps;
 };
 
 // Read at call time so a missing key fails the tool with a clear message,
@@ -123,6 +128,26 @@ export function realWeatherDeps(): WeatherDeps {
   return { fetchWeather, now: () => new Date() };
 }
 
+export function realPacersDeps(): PacersDeps {
+  return {
+    // shortcut: local CSV copy; switch to the Google Sheets API with a service account (sheet stays private) for real use
+    fetchPacerSheet() {
+      const path = requireEnv(
+        'PACERS_SHEET_CSV_PATH',
+        'Le fichier des dispos pacers est absent : définissez PACERS_SHEET_CSV_PATH.',
+      );
+      try {
+        return readFileSync(resolve(path), 'utf8');
+      } catch {
+        throw new ClubError(
+          'PACERS_SHEET_MISSING',
+          "Impossible de lire le fichier des dispos pacers : vérifiez PACERS_SHEET_CSV_PATH.",
+        );
+      }
+    },
+  };
+}
+
 export function realDeps(): ClubDeps {
   // Getters: a missing ORS key must not break the transit tools, and vice versa.
   return {
@@ -134,6 +159,9 @@ export function realDeps(): ClubDeps {
     },
     get weather() {
       return realWeatherDeps();
+    },
+    get pacers() {
+      return realPacersDeps();
     },
   };
 }

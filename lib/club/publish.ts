@@ -61,12 +61,17 @@ export function setSenderForTests(sender: TextSender | null): void {
 
 // context.to starts a session on the destination channel, which is how eve posts
 // proactively. channel.ts builds the Telegram chatId target or the WhatsApp
-// whatsapp:{phoneNumberId}:{userWaId} thread id.
+// whatsapp:{phoneNumberId}:{userWaId} thread id. Tests swap the sender through
+// setSenderForTests so both subscribers and pacers stay offline.
+export async function sendText(ctx: ToolContext, recipient: string, text: string): Promise<void> {
+  if (testSender) await testSender(recipient, text);
+  else await sendTo(ctx, recipient, text);
+}
+
 export async function sendToSubscribers(ctx: ToolContext, text: string): Promise<string[]> {
   const recipients = getSubscribers();
   for (const recipient of recipients) {
-    if (testSender) await testSender(recipient, text);
-    else await sendTo(ctx, recipient, text);
+    await sendText(ctx, recipient, text);
   }
   return recipients;
 }

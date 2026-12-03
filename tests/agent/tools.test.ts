@@ -95,6 +95,9 @@ function makeDeps(): ClubDeps {
       findStations: vi.fn(async () => candidates),
       checkJourney: vi.fn(async () => journey),
     },
+    pacers: {
+      fetchPacerSheet: () => '',
+    },
   };
 }
 

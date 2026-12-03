@@ -2,7 +2,8 @@ import { createMemoryState } from '@chat-adapter/state-memory';
 import { createWhatsAppAdapter } from '@chat-adapter/whatsapp';
 import type { Message, Thread } from 'chat';
 import { chatSdkChannel, messageContentOf } from 'eve/channels/chat-sdk';
-import { isOrganizer } from '../../lib/club/subscribers';
+import { recordPacerReply } from '../../lib/club/pacers';
+import { isOrganizer, organizerId } from '../../lib/club/subscribers';
 
 const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
 
@@ -31,11 +32,36 @@ export const { bot, channel, send } = chatSdkChannel({
   }),
 });
 
+async function notifyOrganizer(
+  senderId: string,
+  thread: Thread,
+  summary: string,
+): Promise<void> {
+  const organizer = organizerId('whatsapp');
+  if (!organizer) return;
+  if (organizer === senderId) {
+    await thread.post(summary);
+    return;
+  }
+
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!phoneNumberId) return;
+  await bot.thread(`whatsapp:${phoneNumberId}:${organizer}`).post(summary);
+}
+
 async function handleMessage(
   thread: Thread,
   message: Message,
   subscribe = false,
 ): Promise<void> {
+  // Before the organizer check: an organizer may also be a pacer.
+  const pacerReply = await recordPacerReply(message.author.userId, message.text ?? '');
+  if (pacerReply) {
+    await thread.post(pacerReply.reply);
+    await notifyOrganizer(message.author.userId, thread, pacerReply.organizerSummary);
+    return;
+  }
+
   if (!isOrganizer(message.author.userId, process.env.CLUB_ORGANIZERS)) {
     await thread.post(DENIED_REPLY);
     return;
