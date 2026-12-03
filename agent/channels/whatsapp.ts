@@ -1,0 +1,54 @@
+import { createMemoryState } from '@chat-adapter/state-memory';
+import { createWhatsAppAdapter } from '@chat-adapter/whatsapp';
+import type { Message, Thread } from 'chat';
+import { chatSdkChannel, messageContentOf } from 'eve/channels/chat-sdk';
+import { isOrganizer } from '../../lib/club/subscribers';
+
+const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
+
+function organizerAuth(message: Message) {
+  return {
+    authenticator: 'whatsapp',
+    principalType: 'user' as const,
+    principalId: message.author.userId,
+    attributes: {},
+  };
+}
+
+export const { bot, channel, send } = chatSdkChannel({
+  userName: 'OmniTrail Club',
+  adapters: {
+    whatsapp: createWhatsAppAdapter(),
+  },
+  // shortcut: memory state loses subscriptions on restart; use Redis/Upstash before real users
+  state: createMemoryState(),
+  streaming: false,
+  resolveInputAuth: (event) => ({
+    authenticator: 'whatsapp',
+    principalType: 'user',
+    principalId: event.user?.userId ?? 'unknown',
+    attributes: {},
+  }),
+});
+
+async function handleMessage(
+  thread: Thread,
+  message: Message,
+  subscribe = false,
+): Promise<void> {
+  if (!isOrganizer(message.author.userId, process.env.CLUB_ORGANIZERS)) {
+    await thread.post(DENIED_REPLY);
+    return;
+  }
+  if (subscribe) await thread.subscribe();
+  await send(messageContentOf(message), {
+    thread,
+    idempotencyKey: message.id,
+    auth: organizerAuth(message),
+  });
+}
+
+bot.onNewMention((thread, message) => handleMessage(thread, message, true));
+bot.onSubscribedMessage((thread, message) => handleMessage(thread, message));
+
+export default channel;

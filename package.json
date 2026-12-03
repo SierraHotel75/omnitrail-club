@@ -13,7 +13,10 @@
     "build": "eve build"
   },
   "dependencies": {
+    "@chat-adapter/state-memory": "4.45.0",
+    "@chat-adapter/whatsapp": "4.45.0",
     "ai": "^7.0.188",
+    "chat": "4.45.0",
     "eve": "1.6.1",
     "geolib": "^3.3.14",
     "zod": "^4.6.7"
