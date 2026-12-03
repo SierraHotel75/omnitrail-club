@@ -78,7 +78,7 @@ function makeDeps(): ClubDeps {
   const planner: PlannerDeps = {
     generateRoundTrip: (async ({ seed }: { seed: number }) =>
       loopFor(seed)) as unknown as PlannerDeps['generateRoundTrip'],
-    fetchPOIs: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIs'],
+    fetchPOIsAround: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIsAround'],
     fetchWeather: (async () => [
       { timestampSec: 1_800_000_000, temperatureC: 15, isRaining: false },
     ]) as unknown as PlannerDeps['fetchWeather'],

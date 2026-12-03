@@ -30,12 +30,26 @@ function stationAt(index: number, hasWater: boolean): AidStation {
 
 describe('waterPointsAlong', () => {
   it('keeps only water stations, projected to the nearest track point and sorted by km', () => {
-    const result = waterPointsAlong(points, [stationAt(50, true), stationAt(150, false)]);
+    const result = waterPointsAlong(points, [stationAt(50, true), stationAt(150, false)], 200);
 
     expect(result).toHaveLength(1);
     expect(result[0].station.id).toBe('station-50');
     expect(result[0].kmFromStart).toBeGreaterThan(1);
     expect(result[0].kmFromStart).toBeLessThan(4);
+  });
+
+  it('drops water stations farther than maxDistanceM from the track', () => {
+    const onTrack = stationAt(50, true);
+    // ~555 m north of a track point, well beyond the 200 m water radius.
+    const farAway: AidStation = {
+      ...stationAt(80, true),
+      id: 'station-far',
+      lat: points[80].lat + 0.005,
+    };
+
+    const result = waterPointsAlong(points, [onTrack, farAway], 200);
+
+    expect(result.map((point) => point.station.id)).toEqual(['station-50']);
   });
 });
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fetchPOIs } from '../omnitrail/osmClient';
+import { fetchPOIsAround } from '../omnitrail/osmClient';
 import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
@@ -63,7 +63,7 @@ function loadTransitIndex(): TransitIndex {
 export function realPlannerDeps(): PlannerDeps {
   return {
     generateRoundTrip,
-    fetchPOIs,
+    fetchPOIsAround,
     fetchWeather,
     now: () => new Date(),
     orsApiKey: requireEnv(

@@ -23,6 +23,93 @@ interface OverpassResponse {
   elements: OverpassElement[];
 }
 
+// Tag selectors shared by the bbox (fetchPOIs) and around (fetchPOIsAround) queries.
+const POI_TAGS = [
+  'nwr["amenity"="drinking_water"]',
+  'nwr["amenity"="fountain"]',
+  'nwr["natural"="spring"]',
+  'nwr["waterway"="stream"]',
+  'nwr["landuse"="cemetery"]',
+  'nwr["amenity"="grave_yard"]',
+  'nwr["shop"="convenience"]',
+  'nwr["shop"="supermarket"]',
+  'nwr["shop"="bakery"]',
+  'nwr["tourism"="alpine_hut"]',
+  'nwr["amenity"="restaurant"]',
+  'nwr["amenity"="cafe"]',
+  'nwr["amenity"="pub"]',
+  'nwr["amenity"="fast_food"]',
+];
+
+function buildPoiQuery(filter: string): string {
+  const selectors = POI_TAGS.map((tag) => `${tag}(${filter});`).join('\n        ');
+  return `
+      [out:json][timeout:90];
+      (
+        ${selectors}
+      );
+      out center;
+    `;
+}
+
+// Maps a raw Overpass element to an AidStation. `distanceM` is the distance the
+// caller measured between the station and the reference (track or center).
+function toAidStation(element: OverpassElement, distanceM: number): AidStation | null {
+  const elLat = element.center?.lat || element.lat;
+  const elLon = element.center?.lon || element.lon;
+  if (!elLat || !elLon) return null;
+
+  const isMealOnly = element.tags?.amenity === 'restaurant' ||
+                     element.tags?.amenity === 'cafe' ||
+                     element.tags?.amenity === 'pub' ||
+                     element.tags?.amenity === 'fast_food';
+
+  const hasFood = element.tags?.shop === 'convenience' ||
+                  element.tags?.shop === 'supermarket' ||
+                  element.tags?.shop === 'bakery' ||
+                  element.tags?.tourism === 'alpine_hut' ||
+                  isMealOnly;
+
+  const hasWater = element.tags?.amenity === 'drinking_water' ||
+                   element.tags?.amenity === 'fountain' ||
+                   element.tags?.natural === 'spring' ||
+                   element.tags?.waterway === 'stream' ||
+                   element.tags?.landuse === 'cemetery' ||
+                   element.tags?.amenity === 'grave_yard' ||
+                   element.tags?.tourism === 'alpine_hut' ||
+                   hasFood;
+
+  let typeFr = 'Point d\'eau';
+  if (element.tags?.shop) {
+    typeFr = 'Supérette / Magasin';
+  } else if (isMealOnly) {
+    typeFr = 'Restauration';
+  } else if (element.tags?.tourism === 'alpine_hut') {
+    typeFr = 'Refuge';
+  } else if (element.tags?.waterway === 'stream') {
+    typeFr = 'Cours d\'eau';
+  } else if (element.tags?.landuse === 'cemetery' || element.tags?.amenity === 'grave_yard') {
+    typeFr = 'Cimetière';
+  } else if (element.tags?.amenity === 'drinking_water') {
+    typeFr = 'Eau potable';
+  } else if (element.tags?.amenity === 'fountain' || element.tags?.natural === 'spring') {
+    typeFr = 'Fontaine';
+  }
+
+  return {
+    id: `${element.type}/${element.id}`,
+    name: element.tags?.name || typeFr,
+    lat: elLat,
+    lon: elLon,
+    type: typeFr,
+    distanceFromTrackM: distanceM,
+    hasWater,
+    hasFood,
+    isMealOnly,
+    openingHours: element.tags?.opening_hours,
+  };
+}
+
 async function executeOverpassQuery(
   query: string, 
   onProgress?: (message: string, type: 'info' | 'error' | 'success') => void
@@ -48,7 +135,8 @@ async function executeOverpassQuery(
 
   for (const server of servers) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000); // 4 seconds timeout limit per server
+    const timeoutMs = 15000; // 15 s: Overpass routinely needs more than a few seconds
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     
     onProgress?.(`Overpass : essai de connexion sur ${server.name}...`, 'info');
     try {
@@ -64,7 +152,7 @@ async function executeOverpassQuery(
     } catch (err: any) {
       clearTimeout(timeoutId);
       const isTimeout = err.name === 'AbortError';
-      const errMsg = isTimeout ? 'Délai d\'attente dépassé (timeout 4s)' : (err.message || err);
+      const errMsg = isTimeout ? `Délai d'attente dépassé (timeout ${timeoutMs / 1000}s)` : (err.message || err);
       onProgress?.(`Overpass : Échec sur ${server.name} (${errMsg}).`, 'error');
       lastError = err;
     }
@@ -112,26 +200,7 @@ export async function fetchPOIs(
     onProgress?.(`[Tronçon ${chunkIndex}/${totalChunks}] Envoi de la requête Overpass (BBox: ${minLat.toFixed(4)}, ${minLon.toFixed(4)} ➔ ${maxLat.toFixed(4)}, ${maxLon.toFixed(4)})...`, 'info');
 
     // 2. Build Overpass QL Query
-    const query = `
-      [out:json][timeout:90];
-      (
-        nwr["amenity"="drinking_water"](${bbox});
-        nwr["amenity"="fountain"](${bbox});
-        nwr["natural"="spring"](${bbox});
-        nwr["waterway"="stream"](${bbox});
-        nwr["landuse"="cemetery"](${bbox});
-        nwr["amenity"="grave_yard"](${bbox});
-        nwr["shop"="convenience"](${bbox});
-        nwr["shop"="supermarket"](${bbox});
-        nwr["shop"="bakery"](${bbox});
-        nwr["tourism"="alpine_hut"](${bbox});
-        nwr["amenity"="restaurant"](${bbox});
-        nwr["amenity"="cafe"](${bbox});
-        nwr["amenity"="pub"](${bbox});
-        nwr["amenity"="fast_food"](${bbox});
-      );
-      out center;
-    `;
+    const query = buildPoiQuery(bbox);
 
     let response: Response;
     try {
@@ -163,55 +232,9 @@ export async function fetchPOIs(
       }
 
       if (minDistance <= maxDistanceMeters) {
-        const isMealOnly = element.tags?.amenity === 'restaurant' ||
-                           element.tags?.amenity === 'cafe' ||
-                           element.tags?.amenity === 'pub' ||
-                           element.tags?.amenity === 'fast_food';
-
-        const hasFood = element.tags?.shop === 'convenience' ||
-                        element.tags?.shop === 'supermarket' ||
-                        element.tags?.shop === 'bakery' ||
-                        element.tags?.tourism === 'alpine_hut' ||
-                        isMealOnly;
-
-        const hasWater = element.tags?.amenity === 'drinking_water' ||
-                         element.tags?.amenity === 'fountain' ||
-                         element.tags?.natural === 'spring' ||
-                         element.tags?.waterway === 'stream' ||
-                         element.tags?.landuse === 'cemetery' ||
-                         element.tags?.amenity === 'grave_yard' ||
-                         element.tags?.tourism === 'alpine_hut' ||
-                         hasFood;
-
-        let typeFr = 'Point d\'eau';
-        if (element.tags?.shop) {
-          typeFr = 'Supérette / Magasin';
-        } else if (isMealOnly) {
-          typeFr = 'Restauration';
-        } else if (element.tags?.tourism === 'alpine_hut') {
-          typeFr = 'Refuge';
-        } else if (element.tags?.waterway === 'stream') {
-          typeFr = 'Cours d\'eau';
-        } else if (element.tags?.landuse === 'cemetery' || element.tags?.amenity === 'grave_yard') {
-          typeFr = 'Cimetière';
-        } else if (element.tags?.amenity === 'drinking_water') {
-          typeFr = 'Eau potable';
-        } else if (element.tags?.amenity === 'fountain' || element.tags?.natural === 'spring') {
-          typeFr = 'Fontaine';
-        }
-
-        allStations.set(id, {
-          id,
-          name: element.tags?.name || typeFr,
-          lat: elLat,
-          lon: elLon,
-          type: typeFr,
-          distanceFromTrackM: minDistance,
-          hasWater,
-          hasFood,
-          isMealOnly,
-          openingHours: element.tags?.opening_hours,
-        });
+        const station = toAidStation(element, minDistance);
+        if (!station) continue;
+        allStations.set(id, station);
         addedInThisChunk++;
       }
     }
@@ -229,6 +252,55 @@ export async function fetchPOIs(
   const result = Array.from(allStations.values());
   result.sort((a, b) => (a.distanceFromTrackM || 0) - (b.distanceFromTrackM || 0));
   return result;
+}
+
+/**
+ * Fetches Points of Interest (water, shops, huts) in one Overpass query within
+ * `radiusMeters` of a center point. The plan filters by distance to the track
+ * itself, so `distanceFromTrackM` here is the distance to the center.
+ */
+export async function fetchPOIsAround(
+  center: { lat: number; lon: number },
+  radiusMeters: number,
+  onProgress?: (message: string, type: 'info' | 'error' | 'success') => void,
+): Promise<AidStation[]> {
+  const filter = `around:${radiusMeters},${center.lat},${center.lon}`;
+  onProgress?.(
+    `Recherche OSM : requête Overpass autour du point (${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}) dans un rayon de ${radiusMeters} m...`,
+    'info',
+  );
+
+  let response: Response;
+  try {
+    response = await executeOverpassQuery(buildPoiQuery(filter), onProgress);
+  } catch (err: any) {
+    onProgress?.(`⚠️ Échec de la recherche de points d'eau Overpass : ${err.message || err}`, 'error');
+    throw err;
+  }
+
+  const data = (await response.json()) as OverpassResponse;
+  const stations = new Map<string, AidStation>();
+
+  for (const element of data.elements) {
+    const elLat = element.center?.lat || element.lat;
+    const elLon = element.center?.lon || element.lon;
+    if (!elLat || !elLon) continue;
+
+    const dist = getDistance(
+      { latitude: center.lat, longitude: center.lon },
+      { latitude: elLat, longitude: elLon },
+    );
+    const station = toAidStation(element, dist);
+    if (!station) continue;
+    stations.set(station.id, station);
+  }
+
+  onProgress?.(
+    `Analyse OSM : ${stations.size} point(s) trouvé(s) dans un rayon de ${radiusMeters} m.`,
+    'success',
+  );
+  const result = Array.from(stations.values());
+  return result.sort((a, b) => (a.distanceFromTrackM || 0) - (b.distanceFromTrackM || 0));
 }
 
 /**

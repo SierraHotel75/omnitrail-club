@@ -40,12 +40,12 @@ function parseLocal(date: string): LocalDateTime {
   };
 }
 
-function formatDay(date: string): string {
+export function formatDay(date: string): string {
   const { year, month, day } = parseLocal(date);
   return dateFormatter.format(new Date(Date.UTC(year, month - 1, day)));
 }
 
-function formatTime(date: string): string {
+export function formatTime(date: string): string {
   const { hour, minute } = parseLocal(date);
   return `${hour} h ${String(minute).padStart(2, '0')}`;
 }
@@ -77,8 +77,16 @@ function duration(hours: number): string {
   return m === 0 ? `~${h} h` : `~${h} h ${String(m).padStart(2, '0')}`;
 }
 
-function waterPointsLine(loop: LoopPlan): string {
-  if (loop.waterPoints.length === 0) return "🚰 Aucun point d'eau trouvé";
+export function groupLabel(group: GroupId): string {
+  return GROUP_LABEL[group];
+}
+
+function waterPointsLine(loop: LoopPlan, waterDataUnavailable: boolean): string {
+  if (loop.waterPoints.length === 0) {
+    return waterDataUnavailable
+      ? "🚰 Points d'eau indisponibles (OpenStreetMap ne répond pas), prévoir de l'autonomie."
+      : "🚰 Aucun point d'eau trouvé";
+  }
 
   const shown = loop.waterPoints
     .slice(0, MAX_WATER_POINTS_SHOWN)
@@ -88,10 +96,10 @@ function waterPointsLine(loop: LoopPlan): string {
   return `🚰 Points d'eau : ${list}`;
 }
 
-function formatLoop(loop: LoopPlan): string {
+function formatLoop(loop: LoopPlan, waterDataUnavailable: boolean): string {
   return [
     `*Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km, D+ ${Math.round(loop.elevationGainM)} m*`,
-    waterPointsLine(loop),
+    waterPointsLine(loop, waterDataUnavailable),
   ].join('\n');
 }
 
@@ -120,7 +128,10 @@ export function formatOutingPlan(plan: OutingPlan): string {
   const lines = [`*${plan.station.name} — ${formatDay(plan.date)}, ${formatTime(plan.date)}*`];
   if (plan.weatherNote) lines.push(`⚠️ ${plan.weatherNote}`);
 
-  const blocks = [...plan.loops.map(formatLoop), ...plan.groups.map(formatGroup)];
+  const blocks = [
+    ...plan.loops.map((loop) => formatLoop(loop, plan.waterDataUnavailable === true)),
+    ...plan.groups.map(formatGroup),
+  ];
   return clampToWhatsApp([lines.join('\n'), ...blocks].join('\n\n'));
 }
 

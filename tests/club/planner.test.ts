@@ -58,7 +58,7 @@ function makeDeps(overrides: Partial<PlannerDeps> = {}): PlannerDeps {
   return {
     generateRoundTrip: (async ({ lengthKm, seed }: { lengthKm: number; seed: number }) =>
       loopAt(lengthKm, lengthKm < 15 ? 300 : 600, seed)) as unknown as PlannerDeps['generateRoundTrip'],
-    fetchPOIs: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIs'],
+    fetchPOIsAround: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIsAround'],
     fetchWeather: (async () => [
       { timestampSec: 1_800_000_000, temperatureC: 18, isRaining: false },
       { timestampSec: 1_800_003_600, temperatureC: 22, isRaining: false },
@@ -71,9 +71,9 @@ function makeDeps(overrides: Partial<PlannerDeps> = {}): PlannerDeps {
 
 describe('planOuting', () => {
   it('plans each requested loop with the best seed', async () => {
-    const fetchPOIs = vi.fn(async () => waterStations());
+    const fetchPOIsAround = vi.fn(async () => waterStations());
     const deps = makeDeps({
-      fetchPOIs: fetchPOIs as unknown as PlannerDeps['fetchPOIs'],
+      fetchPOIsAround: fetchPOIsAround as unknown as PlannerDeps['fetchPOIsAround'],
     });
 
     const plan = await planOuting(
@@ -94,8 +94,13 @@ describe('planOuting', () => {
     expect(loop.gpx).toContain('<gpx');
     expect(plan.maxTempC).toBe(22);
     expect(plan.weatherNote).toBeNull();
+    expect(plan.waterDataUnavailable).toBe(false);
     expect(plan.id).toMatch(/^[0-9a-f-]{36}$/);
-    expect(fetchPOIs).toHaveBeenCalledWith(expect.any(Array), 200);
+    expect(fetchPOIsAround).toHaveBeenCalledTimes(1);
+    expect(fetchPOIsAround).toHaveBeenCalledWith(
+      { lat: station.lat, lon: station.lon },
+      expect.any(Number),
+    );
 
     expect(plan.groups.map((group) => group.group)).toEqual([
       'easy',
@@ -169,11 +174,11 @@ describe('planOuting', () => {
     expect((error as ClubError).message).toContain('principale');
   });
 
-  it('yields no water points when Overpass fails', async () => {
+  it('yields no water points when Overpass fails, and flags the data as unavailable', async () => {
     const deps = makeDeps({
-      fetchPOIs: (async () => {
+      fetchPOIsAround: (async () => {
         throw new Error('Overpass unreachable');
-      }) as unknown as PlannerDeps['fetchPOIs'],
+      }) as unknown as PlannerDeps['fetchPOIsAround'],
     });
 
     const plan = await planOuting(
@@ -181,6 +186,7 @@ describe('planOuting', () => {
       deps,
     );
 
+    expect(plan.waterDataUnavailable).toBe(true);
     const loop = plan.loops[0];
     expect(loop.waterPoints).toEqual([]);
     expect(loop.longestDryKm).toBe(loop.actualKm);
@@ -188,10 +194,11 @@ describe('planOuting', () => {
 
   it('runs the discovery loop alone and the three paced groups on the main loop', async () => {
     // Exact target loops: this test checks pacing, not seed scoring.
+    const fetchPOIsAround = vi.fn(async () => []);
     const deps = makeDeps({
       generateRoundTrip: (async ({ lengthKm }: { lengthKm: number }) =>
         loopAt(lengthKm, lengthKm < 15 ? 300 : 600, 2)) as unknown as PlannerDeps['generateRoundTrip'],
-      fetchPOIs: (async () => []) as unknown as PlannerDeps['fetchPOIs'],
+      fetchPOIsAround: fetchPOIsAround as unknown as PlannerDeps['fetchPOIsAround'],
     });
     const plan = await planOuting(
       { station, date: FUTURE_DATE, loopsKm: { discovery: 12, main: 22 } },
@@ -205,6 +212,12 @@ describe('planOuting', () => {
       'intermediate',
       'fast',
     ]);
+    // One Overpass query for the whole outing, radius from the longest loop (22 km).
+    expect(fetchPOIsAround).toHaveBeenCalledTimes(1);
+    expect(fetchPOIsAround).toHaveBeenCalledWith(
+      { lat: station.lat, lon: station.lon },
+      22_000 / 2 + 1000,
+    );
 
     const main = plan.loops.find((loop) => loop.loop === 'main');
     const easy = plan.groups.find((group) => group.group === 'easy');

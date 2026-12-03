@@ -2,9 +2,11 @@ import { getDistance } from 'geolib';
 import type { AidStation, GpxPoint } from '../omnitrail/types';
 
 // Water stations near the track, with their position along the loop in km.
+// Stations whose nearest track point is farther than `maxDistanceM` are dropped.
 export function waterPointsAlong(
   points: GpxPoint[],
   stations: AidStation[],
+  maxDistanceM: number,
 ): { station: AidStation; kmFromStart: number }[] {
   const cumulativeKm: number[] = [0];
   for (let i = 1; i < points.length; i += 1) {
@@ -24,9 +26,11 @@ export function waterPointsAlong(
           nearestIndex = i;
         }
       }
-      return { station, kmFromStart: cumulativeKm[nearestIndex] };
+      return { station, kmFromStart: cumulativeKm[nearestIndex], nearestM };
     })
-    .sort((a, b) => a.kmFromStart - b.kmFromStart);
+    .filter(({ nearestM }) => nearestM <= maxDistanceM)
+    .sort((a, b) => a.kmFromStart - b.kmFromStart)
+    .map(({ station, kmFromStart }) => ({ station, kmFromStart }));
 }
 
 // Longest stretch without water, counting the start and the finish as boundaries.

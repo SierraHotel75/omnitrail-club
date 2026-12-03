@@ -1,5 +1,5 @@
 import { exportGpx } from '../omnitrail/gpxExporter';
-import { fetchPOIs } from '../omnitrail/osmClient';
+import { fetchPOIsAround } from '../omnitrail/osmClient';
 import { analyzeTrack, defaultRunnerProfile } from '../omnitrail/trackAnalyzer';
 import type { AidStation, GpxPoint } from '../omnitrail/types';
 import { fetchWeather } from '../omnitrail/weatherClient';
@@ -34,13 +34,14 @@ export type OutingPlan = {
   date: string;
   maxTempC: number | null;
   weatherNote: string | null;
+  waterDataUnavailable?: boolean;
   loops: LoopPlan[];
   groups: GroupPace[];
 };
 
 export type PlannerDeps = {
   generateRoundTrip: typeof generateRoundTrip;
-  fetchPOIs: typeof fetchPOIs;
+  fetchPOIsAround: typeof fetchPOIsAround;
   fetchWeather: typeof fetchWeather;
   now: () => Date;
   orsApiKey: string;
@@ -120,6 +121,7 @@ async function planLoop(
   loop: LoopId,
   targetKm: number,
   station: { id: string; name: string } & LatLon,
+  stations: AidStation[],
   deps: PlannerDeps,
 ): Promise<LoopPlan> {
   let best:
@@ -154,14 +156,7 @@ async function planLoop(
     const actualKm = stats.totalDistanceMeters / 1000;
     if (!isValidLoop(points, targetKm, actualKm)) continue;
 
-    let stations: AidStation[] = [];
-    try {
-      stations = await deps.fetchPOIs(points, WATER_RADIUS_M);
-    } catch {
-      stations = [];
-    }
-
-    const water = waterPointsAlong(points, stations);
+    const water = waterPointsAlong(points, stations, WATER_RADIUS_M);
     const dryKm = longestDryKm(
       actualKm,
       water.map((point) => point.kmFromStart),
@@ -251,9 +246,28 @@ export async function planOuting(
     }
   }
 
+  // One Overpass query per outing: consecutive per-candidate queries were
+  // rate-limited and silently returned 0 water points for later loops.
+  let waterStations: AidStation[] = [];
+  let waterDataUnavailable = false;
+  if (loops.length > 0) {
+    const longestLoopKm = Math.max(...loops.map((loop) => input.loopsKm[loop] as number));
+    try {
+      waterStations = await deps.fetchPOIsAround(
+        { lat: input.station.lat, lon: input.station.lon },
+        (longestLoopKm * 1000) / 2 + 1000,
+      );
+    } catch {
+      waterStations = [];
+      waterDataUnavailable = true;
+    }
+  }
+
   const loopPlans: LoopPlan[] = [];
   for (const loop of loops) {
-    loopPlans.push(await planLoop(loop, input.loopsKm[loop] as number, input.station, deps));
+    loopPlans.push(
+      await planLoop(loop, input.loopsKm[loop] as number, input.station, waterStations, deps),
+    );
   }
 
   const groups: GroupPace[] = [];
@@ -290,6 +304,7 @@ export async function planOuting(
     date: input.date,
     maxTempC,
     weatherNote,
+    waterDataUnavailable,
     loops: loopPlans,
     groups,
   };

@@ -99,6 +99,20 @@ describe('formatOutingPlan', () => {
     expect(message).toContain("🚰 Aucun point d'eau trouvé");
   });
 
+  it('says water data is unavailable when Overpass failed', () => {
+    const message = formatOutingPlan(
+      plan({
+        loops: [loop('main', { waterPoints: [] })],
+        waterDataUnavailable: true,
+      }),
+    );
+
+    expect(message).toContain(
+      "🚰 Points d'eau indisponibles (OpenStreetMap ne répond pas), prévoir de l'autonomie.",
+    );
+    expect(message).not.toContain("🚰 Aucun point d'eau trouvé");
+  });
+
   it('includes the weather note when present', () => {
     const note = 'Prévisions météo indisponibles : température maximale inconnue.';
     const message = formatOutingPlan(plan({ weatherNote: note, maxTempC: null }));
