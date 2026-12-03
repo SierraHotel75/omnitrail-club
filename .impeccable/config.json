@@ -1,0 +1,53 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "page.html"
+        ],
+        "createdAt": "2026-12-03T03:56:50.415Z",
+        "reason": "Claude: page.html is a raw scrape of the third-party challenge site downloaded by a delegate, not a design we own"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "files": [
+          "docs/challenge/raw/3_ocbj9vnqgye.css"
+        ],
+        "createdAt": "2026-12-03T04:00:23.379Z",
+        "reason": "Claude: raw scrape of the third-party Vercel challenge site saved by a delegate, not a design we own"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "files": [
+          "docs/challenge/raw/3_ocbj9vnqgye.css"
+        ],
+        "createdAt": "2026-12-03T04:00:23.648Z",
+        "reason": "Claude: raw scrape of the third-party Vercel challenge site saved by a delegate, not a design we own"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "docs/challenge/raw/index.pretty.html"
+        ],
+        "createdAt": "2026-12-03T04:00:23.811Z",
+        "reason": "Claude: raw scrape of the third-party Vercel challenge site saved by a delegate, not a design we own"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "docs/challenge/raw/index.html"
+        ],
+        "createdAt": "2026-12-03T04:00:23.988Z",
+        "reason": "Claude: raw scrape of the third-party Vercel challenge site saved by a delegate, not a design we own"
+      }
+    ]
+  }
+}

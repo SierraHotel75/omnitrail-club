@@ -1,0 +1,257 @@
+# OmniTrail Club Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** An eve agent, reachable on WhatsApp, that plans a club run as three loops (easy / intermediate / fast) starting and ending at the same train station, tells each group its time, water, food and water points, publishes the outing after human approval, and watches trains/weather before the run with dynamic schedules.
+
+**Architecture:** This repo becomes an eve 1.6.1 app. Pure, offline-testable domain code lives in `lib/` (omni-trail core copied into `lib/omnitrail/`, club logic in `lib/club/`), every network call takes an injectable `fetchFn`. `agent/` holds thin eve tools over `lib/club`, a WhatsApp channel via eve's Chat SDK channel, and one `defineDynamicSchedules` definition whose occurrences send an instruction back into the agent, which then checks and drafts alerts behind approval.
+
+**Tech Stack:** Node 26, TypeScript (ESM), eve 1.6.1, ai, zod, vitest, geolib, chat + @chat-adapter/whatsapp + @chat-adapter/state-memory, openrouteservice API, SNCF/Navitia API, Overpass (via omni-trail `fetchPOIs`), Open-Meteo (via omni-trail `fetchWeather`).
+
+**Spec:** `docs/challenge/03-plan.md` (product + challenge mapping) and the "Spec values" section below (numbers this plan pins).
+
+## Global Constraints
+
+- Node `>=24`; `package.json` has `"type": "module"` and `"engines": { "node": "26.x" }`.
+- Pin `eve@1.6.1`. Read the local docs in `node_modules/eve/docs/` before writing any eve file; do not guess eve APIs.
+- Code, identifiers, commit messages: English. Every user-facing WhatsApp text: French.
+- No secret in code, tests, fixtures or commits. Secrets only via env: `ORS_API_KEY`, `SNCF_API_KEY`, `WHATSAPP_*` (names per adapter docs), `AI_GATEWAY_API_KEY`. Provide `.env.example` with empty values; `.env*` stays in `.gitignore` (except `.env.example`).
+- Tests never hit the network: every `lib/club` function that fetches takes `fetchFn: typeof fetch` (default `globalThis.fetch`); omni-trail functions that use global `fetch` are tested with `vi.stubGlobal('fetch', …)`.
+- `lib/omnitrail/` is a verbatim copy of omni-trail `src/core/` (minus `mapRenderer.ts`, `trackMutator.ts`, `offClient.ts`); only import-path fixes allowed (add `.js` extensions if the TS config requires it). Source: `C:/Users/PCUSER/AppData/Local/Temp/claude/ca8b5a3f9ec4357d/f7a7435d-3b68-487e-a6e6-5b65593119a4/scratchpad/omni-trail/src/core/`.
+- Mark every known limit with a comment `// shortcut: <limit>, <when to upgrade>`.
+- Commit after each task on branch `feat/omnitrail-club`. Commit messages end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Verification gate for every task: `npx vitest run` green and `npx tsc --noEmit` clean.
+
+## Spec values
+
+| Item | Value |
+|---|---|
+| Groups | `easy` 8 km/h, `intermediate` 10 km/h, `fast` 12 km/h flat reference speed (`referenceSpeedKmh` in omni-trail profile) |
+| Distances | given per group by the user, 3–60 km each (reject outside) |
+| Loop generation | ORS `POST https://api.openrouteservice.org/v2/directions/foot-hiking/geojson`, body `{coordinates:[[lon,lat]], elevation:true, options:{round_trip:{length:<m>, points:3, seed:<n>}}}`, header `Authorization: <ORS_API_KEY>` |
+| Candidates | seeds `[1,2,3]` per group; keep best score |
+| Score | `10 * abs(actualKm - targetKm) / targetKm + longestDryKm` (lower is better) |
+| Water points | `fetchPOIs(points, 200)` filtered on `hasWater` |
+| Water to carry | rate 500 ml/h, 750 ml/h if forecast max temp ≥ 20 °C; carry = `ceil(rate * longestDryHours / 250) * 250` ml, min 250, where `longestDryHours = estimatedTimeHours * longestDryKm / totalKm` |
+| Water total | `ceil(rate * estimatedTimeHours / 250) * 250` ml |
+| Food | 0 kcal if `estimatedTimeHours < 1`, else `round(250 * estimatedTimeHours)` kcal; gels = `ceil(kcal / 100)` |
+| Station search | Navitia `GET https://api.sncf.com/v1/coverage/sncf/places?q=<q>&type[]=stop_area`, basic auth user=`SNCF_API_KEY`, empty password |
+| Journey | `GET /v1/coverage/sncf/journeys?from=<stop_area id>&to=<stop_area id>&datetime=<YYYYMMDDTHHmmss>&datetime_represents=arrival` |
+| Home station | env `CLUB_HOME_STATION_ID` (Navitia stop_area id, e.g. Paris Gare du Nord) |
+| Checks (case 06) | `transit` at J-1 18:00 and J0 −2 h; `weather` at J-1 18:00; `feedback` at J0 + duration of slowest group + 2 h. Timezone `Europe/Paris` |
+| WhatsApp | `streaming: false`; message max 4096 chars |
+
+## Review Focus
+
+1. ORS returns fewer than 3 routes or errors for one seed (rate limit 429, no road network): planner must keep the surviving candidates and fail only if a group has none, with a French message naming the group.
+2. Station not found / ambiguous name ("Chantilly"): tool must return the candidate list so the agent asks, never silently pick a station in another region.
+3. Overpass down or empty: plan still returned, water points `[]`, `longestDryKm = totalKm`, and the message says "aucun point d'eau trouvé" instead of crashing.
+4. Outing date in the past or > 16 days ahead (weather API horizon): reject past dates; beyond 16 days, plan without weather (rate 500 ml/h) and say so.
+5. A loop that is not closed (last point > 300 m from first) or wildly off-distance (> 25 % off): discard that candidate.
+
+Each line has its test in the owning task (Tasks 4, 5, 4, 4, 3 respectively).
+
+---
+
+## Build 1 — offline core (`lib/`)
+
+### Task 1: Scaffold + omni-trail core
+
+**Files:**
+- Create: `package.json`, `tsconfig.json`, `vitest.config.ts`, `.gitignore`, `.env.example`
+- Create: `lib/omnitrail/*.ts` (copied, see Global Constraints)
+- Test: `tests/omnitrail.smoke.test.ts`, fixture `tests/fixtures/loop-10km.gpx` (copy any real GPX from omni-trail `tests/` or `assets/`; if none, generate a closed 10 km synthetic polygon around 49.19,2.47 with 200 points)
+
+**Interfaces:**
+- Produces: `parseGpxContent`, `exportGpx`, `fetchPOIs`, `analyzeTrack`, `fetchWeather`, `defaultRunnerProfile`, types `GpxPoint`, `AidStation`, `TrackStats` from `lib/omnitrail/*`.
+
+- [ ] **Step 1:** `git checkout -b feat/omnitrail-club`; create `package.json` (scripts `test: vitest run`, `typecheck: tsc --noEmit`, `dev: eve dev`, `build: eve build`), install `eve@1.6.1 ai zod geolib` and dev `typescript vitest @types/node`.
+- [ ] **Step 2:** Copy the core files; fix imports only.
+- [ ] **Step 3: Write the failing smoke test** `analyzeTrack on fixture`: parse fixture, `analyzeTrack(points)`; assert `totalDistanceMeters` within 10 % of fixture length and `estimatedTimeHours > 0`.
+- [ ] **Step 4:** Run `npx vitest run tests/omnitrail.smoke.test.ts` → PASS; `npx tsc --noEmit` → clean.
+- [ ] **Step 5:** Commit `chore: scaffold eve app and import omni-trail core`.
+
+### Task 2: ORS round-trip client
+
+**Files:** Create `lib/club/types.ts`, `lib/club/ors.ts`; Test `tests/club/ors.test.ts`, fixture `tests/fixtures/ors-roundtrip.json` (hand-written minimal GeoJSON FeatureCollection, ~20 `[lon,lat,ele]` coords forming a closed loop).
+
+**Interfaces:**
+- Produces in `lib/club/types.ts`: `type GroupId = 'easy'|'intermediate'|'fast'`; `type LatLon = {lat:number; lon:number}`; `class ClubError extends Error { constructor(public code: string, message: string) }` (message in French, shown to the user).
+- Produces in `lib/club/ors.ts`: `generateRoundTrip(opts: {start: LatLon; lengthKm: number; seed: number; apiKey: string; fetchFn?: typeof fetch}): Promise<GpxPoint[]>`.
+
+- [ ] **Step 1: Failing tests:**
+  - `builds the ORS request`: stub fetchFn captures request; assert URL, method POST, `Authorization` header = apiKey, body `options.round_trip` = `{length: 12000, points: 3, seed: 2}` for `lengthKm: 12, seed: 2`, coordinates `[[lon,lat]]` order.
+  - `maps GeoJSON coords to GpxPoint`: fixture → first point `{lat: coords[0][1], lon: coords[0][0], ele: coords[0][2]}`, length = coords length.
+  - `throws ClubError code ORS_HTTP on non-2xx` (status 429 → message contains "429").
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. **Step 4:** Run → PASS + typecheck.
+- [ ] **Step 5:** Commit `feat(club): ORS round-trip client`.
+
+### Task 3: Water points, supplies, candidate scoring
+
+**Files:** Create `lib/club/water.ts`, `lib/club/supplies.ts`; Test `tests/club/water.test.ts`, `tests/club/supplies.test.ts`.
+
+**Interfaces:**
+- Consumes: `fetchPOIs`, `analyzeTrack`, `defaultRunnerProfile`, `GpxPoint`, `AidStation`.
+- Produces:
+  - `waterPointsAlong(points: GpxPoint[], stations: AidStation[]): {station: AidStation; kmFromStart: number}[]` — keeps `hasWater`, projects each to nearest track point (geolib `getDistance`), sorted by km.
+  - `longestDryKm(totalKm: number, waterKms: number[]): number` — max gap among `[0, ...waterKms, totalKm]`.
+  - `isValidLoop(points: GpxPoint[], targetKm: number, actualKm: number): boolean` — closed (first↔last ≤ 300 m) and `abs(actual-target)/target ≤ 0.25`.
+  - `scoreCandidate(targetKm: number, actualKm: number, dryKm: number): number` — formula from Spec values.
+  - `computeSupplies(input: {estimatedTimeHours: number; totalKm: number; dryKm: number; maxTempC: number | null}): {waterTotalMl: number; waterCarryMl: number; foodKcal: number; gels: number; ratePerHourMl: number}` — Spec values; `maxTempC === null` → 500 ml/h.
+
+- [ ] **Step 1: Failing tests** (exact values):
+  - `longestDryKm(20, [5, 12]) === 8`; `longestDryKm(10, []) === 10`.
+  - `isValidLoop` false when last point 500 m from first; false when actual 13 vs target 10; true for fixture loop vs its own length.
+  - `scoreCandidate(10, 11, 3) === 4`.
+  - `computeSupplies({estimatedTimeHours: 2, totalKm: 20, dryKm: 10, maxTempC: 25})` → rate 750, waterTotalMl 1500, waterCarryMl 750, foodKcal 500, gels 5.
+  - `computeSupplies({estimatedTimeHours: 0.8, totalKm: 8, dryKm: 8, maxTempC: null})` → rate 500, waterTotalMl 500, waterCarryMl 500, foodKcal 0, gels 0.
+  - `waterPointsAlong` with 2 stations (one `hasWater:false`) → 1 result with plausible km.
+- [ ] **Step 2–4:** FAIL → implement → PASS + typecheck.
+- [ ] **Step 5:** Commit `feat(club): water gaps, supplies and loop scoring`.
+
+### Task 4: Outing planner
+
+**Files:** Create `lib/club/planner.ts`; Test `tests/club/planner.test.ts`.
+
+**Interfaces:**
+- Consumes: Tasks 2–3, `analyzeTrack`, `fetchPOIs`, `fetchWeather`, `exportGpx`.
+- Produces:
+  - `type GroupPlan = {group: GroupId; targetKm: number; actualKm: number; elevationGainM: number; estimatedTimeHours: number; waterPoints: {name: string; kmFromStart: number}[]; longestDryKm: number; supplies: ReturnType<typeof computeSupplies>; gpx: string; seed: number}`
+  - `type OutingPlan = {id: string; station: {id: string; name: string} & LatLon; date: string /* ISO, Europe/Paris local start */; maxTempC: number | null; weatherNote: string | null; groups: GroupPlan[]}`
+  - `type PlannerDeps = {generateRoundTrip: typeof generateRoundTrip; fetchPOIs: typeof fetchPOIs; fetchWeather: typeof fetchWeather; now: () => Date; orsApiKey: string}`
+  - `planOuting(input: {station: {id: string; name: string} & LatLon; date: string; distancesKm: Partial<Record<GroupId, number>>}, deps: PlannerDeps): Promise<OutingPlan>`
+- Approach: per group, seeds 1–3 sequentially (ORS rate limit), drop failed/invalid candidates, `fetchPOIs(points, 200)` per candidate (failure → `[]`), `analyzeTrack(points, {...defaultRunnerProfile, referenceSpeedKmh: <group speed>})`, pick min score. Weather fetched once for the station; failure or > 16 days → `maxTempC: null` + French `weatherNote`. `id` = `crypto.randomUUID()`.
+
+- [ ] **Step 1: Failing tests** (all deps faked):
+  - `plans each requested group with best seed`: fake ORS returns fixture loop scaled so seed 2 is closest to target → chosen `seed === 2`.
+  - `keeps surviving candidates when one seed fails` (seed 1 throws `ClubError('ORS_HTTP', …)`) → plan has the group.
+  - `throws ClubError NO_ROUTE naming the group in French when all seeds fail` → message contains `"easy"` group label.
+  - `Overpass failure yields no water points` (fetchPOIs throws) → `waterPoints: []`, `longestDryKm === actualKm`.
+  - `rejects past dates` → ClubError code `DATE_PAST`.
+  - `beyond 16 days plans without weather` → `maxTempC === null`, `weatherNote` non-null, `fetchWeather` not called.
+  - `rejects distance outside 3–60 km` → ClubError `DISTANCE_RANGE`.
+- [ ] **Step 2–4:** FAIL → implement → PASS + typecheck.
+- [ ] **Step 5:** Commit `feat(club): outing planner over three groups`.
+
+### Task 5: SNCF / Navitia client
+
+**Files:** Create `lib/club/transit.ts`; Test `tests/club/transit.test.ts`, fixtures `tests/fixtures/navitia-places.json`, `tests/fixtures/navitia-journeys.json` (hand-written, minimal fields used).
+
+**Interfaces:**
+- Produces:
+  - `findStations(query: string, opts: {apiKey: string; fetchFn?: typeof fetch}): Promise<{id: string; name: string; lat: number; lon: number}[]>` — top 5 `stop_area` results.
+  - `checkJourney(opts: {fromId: string; toId: string; arriveBy: string /* ISO local */; apiKey: string; fetchFn?: typeof fetch}): Promise<{status: 'ok' | 'disrupted' | 'no_journey'; departure?: string; arrival?: string; disruptions: string[]}>` — `disrupted` when the best journey or response has any `disruptions[].messages[].text` or a journey `status` other than `""`.
+- Basic auth header = `Basic base64(apiKey + ':')`.
+
+- [ ] **Step 1: Failing tests:**
+  - `findStations sends basic auth and stop_area filter` (assert header and URL contains `type%5B%5D=stop_area` or `type[]=stop_area`).
+  - `findStations returns all candidates for ambiguous name` (fixture with 3 "Chantilly…" → length 3, no auto-pick).
+  - `checkJourney ok`, `checkJourney disrupted collects messages`, `checkJourney no_journey on empty journeys`.
+  - `datetime formatted YYYYMMDDTHHmmss` from `2026-12-13T07:30` → `20261213T073000`.
+- [ ] **Step 2–4:** FAIL → implement → PASS + typecheck.
+- [ ] **Step 5:** Commit `feat(club): SNCF station search and journey check`.
+
+### Task 6: WhatsApp message formatting
+
+**Files:** Create `lib/club/format.ts`; Test `tests/club/format.test.ts`.
+
+**Interfaces:**
+- Consumes: `OutingPlan`, `checkJourney` result type.
+- Produces: `formatOutingPlan(plan: OutingPlan): string`, `formatTransitAlert(plan: Pick<OutingPlan,'station'|'date'>, check: Awaited<ReturnType<typeof checkJourney>>): string`.
+- Copy rules: French, WhatsApp markdown (`*bold*`), one block per group: `*Easy — 10,2 km, D+ 120 m, ~1 h 16*`, then `💧 Eau : 1 L au départ (1,5 L sur la sortie)`, `🍫 Nourriture : 300 kcal (3 gels)`, `🚰 Points d'eau : km 3,4 Fontaine X, …` or `🚰 Aucun point d'eau trouvé`. Decimal comma. Header has station name and date `dimanche 13 décembre, 9 h 00`.
+
+- [ ] **Step 1: Failing tests:** snapshot-free asserts — contains each group label, decimal comma (`"10,2 km"`), `"Aucun point d'eau trouvé"` when empty, weatherNote included when present, `length <= 4096` for a plan with 3 groups × 30 water points (truncate list with `… et N autres`).
+- [ ] **Step 2–4:** FAIL → implement → PASS + typecheck.
+- [ ] **Step 5:** Commit `feat(club): French WhatsApp formatting`.
+
+**Test 1 (gate, done by orchestrator):** full `vitest` + `tsc`, then one live run of `planOuting` against real ORS/Overpass/Open-Meteo with the user's key (script `scripts/try-plan.ts`, not committed with secrets).
+
+---
+
+## Build 2 — eve agent
+
+### Task 7: Agent, instructions, skill, core tools
+
+**Files:**
+- Create: `agent/agent.ts` (`defineAgent({ model: "anthropic/claude-sonnet-5.5" })`), `agent/instructions.md`, `agent/skills/club-outing.md`
+- Create: `agent/tools/find_station.ts`, `agent/tools/plan_outing.ts`, `agent/tools/check_transit.ts`
+- Create: `lib/club/deps.ts` — `realPlannerDeps(): PlannerDeps` reading env.
+- Test: `tests/agent/tools.test.ts`
+
+**Interfaces:**
+- Consumes: Tasks 4–6.
+- Produces tool names the model sees: `find_station({query})`, `plan_outing({stationId, stationName, lat, lon, date, distancesKm:{easy?,intermediate?,fast?}})` → `{plan: OutingPlan, message: string}` with `toModelOutput` returning `message` + plan id + per-group summary (not the GPX strings); `check_transit({stationId, arriveBy})`.
+- Plans are kept in `lib/club/store.ts`: `savePlan(plan)`, `getPlan(id)` — in-memory `Map`. `// shortcut: in-memory, lost on cold start; move to Vercel Blob/drive in the refining loop (challenge case 04)`.
+- `instructions.md` (French persona, ≤ 40 lines): always resolve the station with `find_station` and ask when > 1 candidate; ask for date and distances if missing; never invent water points; present `message` as-is; propose `publish_outing` after the organizer is happy.
+- `skills/club-outing.md`: the step-by-step procedure (station → date → distances → plan → adjust seed/distance on request → publish).
+
+- [ ] **Step 1:** Read `node_modules/eve/docs/tools/index.mdx`, `skills.mdx`, `instructions.mdx`, `agent-config.md`.
+- [ ] **Step 2: Failing tests:** import each tool module's default export and call `execute` with faked deps injected via `lib/club/deps.ts` (export a `setDepsForTests`): `plan_outing stores the plan and returns French message`, `find_station returns candidates`, `check_transit returns status`.
+- [ ] **Step 3–4:** Implement → PASS + typecheck; `npx eve build` succeeds.
+- [ ] **Step 5:** Commit `feat(agent): eve agent with planning tools`.
+
+---
+
+## Build 3 — WhatsApp channel + publish (case 02)
+
+### Task 8: WhatsApp via eve Chat SDK channel
+
+**Files:** Create `agent/channels/whatsapp.ts`; Modify `.env.example`; Test `tests/agent/whatsapp.test.ts`.
+
+**Interfaces:**
+- Produces: `export const { bot, channel, send } = chatSdkChannel({...})`, default export `channel`, adapter key `whatsapp` → webhook `/eve/v1/whatsapp`. `streaming: false`. State `createMemoryState()` with `// shortcut: memory state loses subscriptions on restart; use Redis/Upstash before real users`.
+- Handlers: `onNewMention` → `thread.subscribe()` then `send(messageContentOf(message), {thread, idempotencyKey: message.id})`; `onSubscribedMessage` same.
+- `resolveInputAuth` / per-send `auth` with `principalId` = WhatsApp sender id so approvals are answered only by the organizer; organizer allowlist env `CLUB_ORGANIZERS` — messages from other numbers get a fixed French reply and are not sent to the agent.
+
+- [ ] **Step 1:** Install `chat @chat-adapter/whatsapp @chat-adapter/state-memory`; read `node_modules/eve/docs/channels/chat-sdk/index.mdx` + `reference.mdx` and the adapter's README for env var names; put them in `.env.example`.
+- [ ] **Step 2: Failing test:** extract the allowlist check into `isOrganizer(senderId: string, env: string | undefined): boolean` in `lib/club/subscribers.ts` (create the file; Task 9 adds `getSubscribers` to it); test allow / deny / empty env denies all.
+- [ ] **Step 3–4:** Implement → PASS + typecheck + `npx eve build` lists the `/eve/v1/whatsapp` route.
+- [ ] **Step 5:** Commit `feat(agent): WhatsApp channel with organizer allowlist`.
+
+### Task 9: Publish + alert tools (human in the loop, case 02)
+
+**Files:** Create `agent/tools/publish_outing.ts`, `agent/tools/send_alert.ts`; Modify `lib/club/subscribers.ts`; Test `tests/agent/publish.test.ts`.
+
+**Interfaces:**
+- `lib/club/subscribers.ts`: `getSubscribers(): string[]` from env `CLUB_SUBSCRIBERS` (comma-separated WhatsApp numbers). `// shortcut: env list; replace with opt-in command in refining loop`.
+- `publish_outing({planId})`, `approval: always()` with a custom French prompt `Publier la sortie <station> du <date> à N membres ?`; execute: send `formatOutingPlan` to each subscriber through the WhatsApp channel (`ctx.to(whatsapp, {adapterName: 'whatsapp', threadId: ...})` — read `docs/channels/chat-sdk/reference.mdx` for the WhatsApp threadId format), then create the schedules of Task 10 (Task 10 adds that call; here leave a `TODO(Task 10)`-free hook: export `afterPublish: (plan) => Promise<void>` defaulting to no-op).
+- `send_alert({planId, text})`, `approval: always()`, prompt `Envoyer cette alerte à N membres ?`; sends `text` to subscribers.
+- Both idempotent per `(planId, tool)`: second successful call returns `already_sent` without sending.
+
+- [ ] **Step 1:** Read `node_modules/eve/docs/tools/human-in-the-loop.md`.
+- [ ] **Step 2: Failing tests:** tool definitions have `approval` set (not `never`); execute with fake sender sends to every subscriber; second call returns `already_sent`; unknown planId → ClubError `PLAN_NOT_FOUND`.
+- [ ] **Step 3–4:** Implement → PASS + typecheck + `npx eve build`.
+- [ ] **Step 5:** Commit `feat(agent): publish and alert tools behind approval`.
+
+**Test 3 (gate, orchestrator + user):** deploy preview, Meta webhook → real WhatsApp conversation: plan → adjust → publish approval.
+
+---
+
+## Build 4 — Dynamic schedules (case 06)
+
+### Task 10: Outing checks
+
+**Files:** Create `agent/schedules/outing-checks.ts`, `lib/club/checks.ts`; Modify `agent/tools/publish_outing.ts` (wire `afterPublish` from Task 9); Test `tests/club/checks.test.ts`, `tests/agent/schedules.test.ts`.
+
+**Interfaces:**
+- `lib/club/checks.ts`: `checkTimes(date: string, slowestHours: number): {check: 'transit'|'weather'|'feedback'; at: string /* YYYY-MM-DDTHH:mm Europe/Paris */}[]` — exactly 4 entries per Spec values; entries already in the past (vs `now`) are dropped. Signature takes `now: Date` as third param.
+- `agent/schedules/outing-checks.ts`: `defineDynamicSchedules({ id: 'outing-checks', inputSchema: z.object({planId, check: z.enum([...]), stationId, stationName, date, notify: z.object({adapterName: z.string(), threadId: z.string()})}).strict(), tool: false, auth: () => ({attributes: {}}), run })`. `run` sends to the organizer thread a French instruction for the agent, e.g. `Vérification automatique (transport) pour la sortie <planId> à <station> : appelle check_transit ; si problème, propose une alternative et prépare send_alert.` Feedback check asks the organizer for real times/ressenti.
+- `afterPublish(plan)` creates the 4 schedules with `schedules(outingChecks).create({name, expression: {type: 'single', at, timezone: 'Europe/Paris'}, payload})`.
+
+- [ ] **Step 1:** Read `node_modules/eve/docs/dynamic-schedules.mdx` and `schedules.mdx`; find the in-memory provider in `eve/schedules/testing`.
+- [ ] **Step 2: Failing tests:**
+  - `checkTimes('2026-12-13T09:00', 2.5, new Date('2026-12-01'))` → transit `2026-12-12T18:00`, weather `2026-12-12T18:00`, transit `2026-12-13T07:00`, feedback `2026-12-13T13:30`.
+  - past entries dropped when `now` = `2026-12-13T08:00+01:00` → only feedback remains.
+  - with the in-memory provider: `afterPublish` creates 4 schedules; invoking one calls the sender with a French text containing the planId.
+- [ ] **Step 3–4:** Implement → PASS + typecheck + `npx eve build`.
+- [ ] **Step 5:** Commit `feat(agent): dynamic pre-run checks`.
+
+**Test 4 (gate):** `eve dev`, publish a plan, `invoke` a transit check, see the agent call `check_transit` and draft an alert behind approval.
+
+---
+
+## Out of this plan (separate plans after audit)
+
+- Case 07 PR-review agent (separate eve agent / GitHub channel).
+- Case 08 voice note STT, map image, ZDR.
+- Case 03 GPX upload in Sandbox, case 04 drive storage, case 13 daemon + queue, case 10 Python, case 12 skill optimisation loop.
