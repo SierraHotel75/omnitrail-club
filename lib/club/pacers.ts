@@ -5,7 +5,7 @@ import type { OutingPlan } from './planner';
 import {
   findPendingRequestFor,
   getPacerRequests,
-  savePacerRequests,
+  savePacerAnswer,
   type PacerAnswer,
 } from './store';
 import type { GroupId } from './types';
@@ -252,22 +252,19 @@ export async function recordPacerReply(
   const answer = parseAnswer(text);
   if (!answer) return null;
 
-  const stored = await getPacerRequests(pending.planId);
-  const entry = stored?.requests[senderId];
-  if (!stored || !entry) return null;
+  // Each answer is its own document, so concurrent replies cannot lose one.
+  await savePacerAnswer(pending.planId, senderId, answer);
 
-  entry.answer = answer;
-  await savePacerRequests(pending.planId, stored);
-
-  const requests = Object.values(stored.requests);
+  const updated = await getPacerRequests(pending.planId);
+  const requests = Object.values(updated?.requests ?? {});
   const answered = requests.filter((request) => request.answer !== 'pending').length;
   const icon = answer === 'yes' ? '✅' : '❌';
-  const label = entry.group ? groupLabel(entry.group) : 'groupe non précisé';
+  const label = pending.group ? groupLabel(pending.group) : 'groupe non précisé';
 
   return {
     reply: "Merci, c'est noté !",
     organizerSummary:
-      `${entry.pacer} : ${icon} (${label}). ` +
+      `${pending.pacer} : ${icon} (${label}). ` +
       `Réponses : ${answered}/${requests.length}.`,
   };
 }

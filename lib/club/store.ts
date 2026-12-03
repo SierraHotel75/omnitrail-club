@@ -12,6 +12,7 @@ export type StoreBackend = {
 
 const PLAN_PREFIX = 'club/plans/';
 const PACER_PREFIX = 'club/pacers/';
+const ANSWER_PREFIX = 'club/answers/';
 const SENT_PREFIX = 'club/sent/';
 export const TRANSIT_INDEX_BLOB_PATH = 'club/transit-index.json';
 
@@ -21,6 +22,12 @@ function planPath(id: string): string {
 
 function pacerPath(planId: string): string {
   return `${PACER_PREFIX}${planId}.json`;
+}
+
+// One document per answer: two pacers replying at the same time must not
+// overwrite each other's read-modify-write of the shared request document.
+function answerPath(planId: string, recipientId: string): string {
+  return `${ANSWER_PREFIX}${safeSegment(planId)}/${safeSegment(recipientId)}.json`;
 }
 
 // A slash or a query character in an alert key would create another path
@@ -206,13 +213,50 @@ export async function savePacerRequests(
   await backend.put(path, JSON.stringify(stored));
 }
 
+export async function savePacerAnswer(
+  planId: string,
+  recipientId: string,
+  answer: PacerAnswer,
+): Promise<void> {
+  await getBackend().put(
+    answerPath(planId, recipientId),
+    JSON.stringify({ answer, answeredAt: Date.now() }),
+  );
+}
+
+async function readPacerAnswer(
+  planId: string,
+  recipientId: string,
+): Promise<PacerAnswer | undefined> {
+  const body = await getBackend().get(answerPath(planId, recipientId));
+  if (!body) return undefined;
+  try {
+    const parsed = JSON.parse(body) as { answer?: unknown };
+    if (parsed.answer === 'pending' || parsed.answer === 'yes' || parsed.answer === 'no') {
+      return parsed.answer;
+    }
+  } catch {
+    // Ignore a malformed answer document and keep the base request answer.
+  }
+  return undefined;
+}
+
 export async function getPacerRequests(planId: string): Promise<PacerRequests | undefined> {
   const body = await getBackend().get(pacerPath(planId));
   if (!body) return undefined;
 
   const stored = parseStoredPacerRequests(body);
   if (!stored) return undefined;
-  return { date: stored.date, station: stored.station, requests: stored.requests };
+
+  // Overlay the per-answer documents on the base request document.
+  const requests: Record<string, PacerRequest> = {};
+  await Promise.all(
+    Object.entries(stored.requests).map(async ([recipientId, request]) => {
+      const answer = await readPacerAnswer(planId, recipientId);
+      requests[recipientId] = answer ? { ...request, answer } : request;
+    }),
+  );
+  return { date: stored.date, station: stored.station, requests };
 }
 
 // The most recent plan wins: a pacer answering an old request still updates the
@@ -241,13 +285,18 @@ export async function findPendingRequestFor(
   // Newest document last: walk backwards like the previous Map insertion order.
   for (const { planId, requests } of stored.reverse()) {
     const entry = requests.requests[senderId];
-    if (entry?.answer === 'pending') return { planId, id: senderId, ...entry };
+    if (entry?.answer !== 'pending') continue;
+
+    const answer = await readPacerAnswer(planId, senderId);
+    if (answer && answer !== 'pending') continue;
+    return { planId, id: senderId, ...entry, answer: answer ?? entry.answer };
   }
   return undefined;
 }
 
 export function resetPacerStateForTests(): void {
   clearMemoryDocumentsForTests(PACER_PREFIX);
+  clearMemoryDocumentsForTests(ANSWER_PREFIX);
 }
 
 // ----- Publish markers -----------------------------------------------------

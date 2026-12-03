@@ -12,6 +12,8 @@ import {
   getPacerRequests,
   resetPacerStateForTests,
   savePacerRequests,
+  setStoreBackendForTests,
+  type StoreBackend,
 } from '../../lib/club/store';
 
 const csv = readFileSync(
@@ -163,5 +165,47 @@ describe('recordPacerReply', () => {
 
   it('ignores a sender with no pending request', async () => {
     expect(await recordPacerReply('999', 'Oui !')).toBeNull();
+  });
+
+  it('keeps both answers when two pacers reply at the same time', async () => {
+    const documents = new Map<string, string>();
+    const yielding = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const backend: StoreBackend = {
+      async get(path) {
+        await yielding();
+        return documents.get(path) ?? null;
+      },
+      async put(path, body) {
+        await yielding();
+        documents.set(path, body);
+      },
+      async list(prefix) {
+        await yielding();
+        return [...documents.keys()].filter((path) => path.startsWith(prefix));
+      },
+    };
+    setStoreBackendForTests(backend);
+
+    try {
+      await savePacerRequests('plan-race', {
+        date: '2026-12-05',
+        station: 'Paris Gare de Lyon',
+        requests: {
+          A: { pacer: 'Alice', group: 'discovery', answer: 'pending' },
+          B: { pacer: 'Bruno', group: 'fast', answer: 'pending' },
+        },
+      });
+
+      await Promise.all([
+        recordPacerReply('A', 'oui'),
+        recordPacerReply('B', 'non'),
+      ]);
+
+      const stored = await getPacerRequests('plan-race');
+      expect(stored?.requests.A.answer).toBe('yes');
+      expect(stored?.requests.B.answer).toBe('no');
+    } finally {
+      setStoreBackendForTests(null);
+    }
   });
 });
