@@ -127,6 +127,24 @@ export async function runCanary(
   return { ok: steps.every((step) => step.ok), steps };
 }
 
+// Straight Bot API call, not an agent session: `to(telegram).send` hands the text
+// to the model inside the organizer's open chat, so it may never be posted, and an
+// alert must not depend on the model being up. The token stays out of errors.
+export async function sendTelegramAlert(
+  chatId: string,
+  text: string,
+  deps: { token?: string; fetch?: typeof fetch } = {},
+): Promise<void> {
+  const token = deps.token ?? process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN est absent : alerte canary non envoyée.');
+  const response = await (deps.fetch ?? fetch)(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text }),
+  });
+  if (!response.ok) throw new Error(`Telegram sendMessage a échoué (HTTP ${response.status}).`);
+}
+
 function formatStep(symbol: '✅' | '❌', step: CanaryStep): string {
   const detail = step.detail === undefined ? '' : ` : ${step.detail}`;
   return `${symbol} ${step.name} (${step.ms} ms)${detail}`;

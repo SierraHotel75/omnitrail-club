@@ -1,6 +1,6 @@
 import { defineSchedule } from 'eve/schedules';
-import { formatCanaryAlert, runCanary } from '../../lib/club/canary';
-import { sendTo } from '../../lib/club/channel';
+import { formatCanaryAlert, runCanary, sendTelegramAlert } from '../../lib/club/canary';
+import { activeChannel, sendTo } from '../../lib/club/channel';
 import { organizerId } from '../../lib/club/subscribers';
 
 // Daily canary on the real dependencies (transit index, PRIM, ORS, Overpass,
@@ -17,7 +17,9 @@ export default defineSchedule({
     const recipient = organizerId();
     if (!recipient) return;
 
-    // sendTo lazy-imports the channel: missing credentials never break module load.
-    await sendTo({ to }, recipient, formatCanaryAlert(report));
+    const alert = formatCanaryAlert(report);
+    if (activeChannel() === 'telegram') await sendTelegramAlert(recipient, alert);
+    // shortcut: WhatsApp still goes through an agent session, switch to a direct send if it is used.
+    else await sendTo({ to }, recipient, alert);
   },
 });
