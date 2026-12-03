@@ -6,3 +6,4 @@ dist/
 .eve/
 .output/
 .vercel/
+data/transit-index.json

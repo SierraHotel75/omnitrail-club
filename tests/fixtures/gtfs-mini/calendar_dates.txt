@@ -1,0 +1,3 @@
+service_id,date,exception_type
+S_SUNDAY,20261206,2
+S_EXTRA,20261213,1

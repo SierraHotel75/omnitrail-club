@@ -1,0 +1,13 @@
+route_id,service_id,trip_id,trip_headsign,trip_short_name,direction_id,block_id,shape_id,wheelchair_accessible,bikes_allowed
+R_RER,S_DAILY,T_OK,Chantilly,,0,,,1,0
+R_RER,S_DAILY,T_OK2,Chantilly,,0,,,1,0
+R_RER,S_EXTRA,T_EXTRA,Chantilly,,0,,,1,0
+R_RER,S_DAILY,T_FD,Fontainebleau,,0,,,1,0
+R_RER,S_SUNDAY,T_F1,Fontainebleau,,0,,,1,0
+R_RER,S_SUNDAY,T_F2,Fontainebleau,,0,,,1,0
+R_RER,S_SUNDAY,T_F3,Fontainebleau,,0,,,1,0
+R_RER,S_SUNDAY,T_GL,Gare de Lyon,,0,,,1,0
+R_RER,S_DAILY,T_REVERSE,Paris,,0,,,1,0
+R_BUS,S_DAILY,T_BUS,Gare B,,0,,,1,0
+R_RER,S_DAILY,T_SPARE,Gare E,,0,,,1,0
+R_RER,S_DAILY,T_NIGHT,Chantilly,,0,,,1,0

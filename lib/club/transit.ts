@@ -1,7 +1,5 @@
 import { ClubError } from './types';
 
-const NAVITIA_BASE = 'https://api.sncf.com/v1/coverage/sncf';
-
 export type StationCandidate = { id: string; name: string; lat: number; lon: number };
 
 export type JourneyCheck = {
@@ -11,136 +9,139 @@ export type JourneyCheck = {
   disruptions: string[];
 };
 
-interface NavitiaPlace {
-  id?: string;
-  name?: string;
-  stop_area?: {
-    id?: string;
-    name?: string;
-    coord?: { lat?: string; lon?: string };
-  };
+export type TransitIndex = {
+  generatedAt: string;
+  origins: string[];
+  dateRange: { from: string; to: string };
+  stations: StationCandidate[];
+  // serviceId -> active dates (YYYYMMDD)
+  services: Record<string, string[]>;
+  // destination stationId -> [serviceId, departure from origin, arrival] as HH:MM
+  arrivals: Record<string, [string, string, string][]>;
+};
+
+const WINDOW_MINUTES = 3 * 60;
+
+function normalize(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .trim();
 }
 
-interface NavitiaMessage {
-  text?: string;
+// Accent/case-insensitive substring search; exact name first, top 5.
+export function findStations(query: string, index: TransitIndex): StationCandidate[] {
+  const needle = normalize(query);
+  if (!needle) return [];
+
+  const matches = index.stations.filter((station) => normalize(station.name).includes(needle));
+  const exact = matches.filter((station) => normalize(station.name) === needle);
+  const others = matches.filter((station) => normalize(station.name) !== needle);
+
+  return [...exact, ...others].slice(0, 5);
 }
 
-interface NavitiaDisruption {
-  messages?: NavitiaMessage[];
+function minutesOfDay(value: string): number {
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours * 60 + minutes;
 }
 
-interface NavitiaJourney {
-  status?: string;
-  departure_date_time?: string;
-  arrival_date_time?: string;
-  disruptions?: NavitiaDisruption[];
+function formatHour(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${hours} h ${String(rest).padStart(2, '0')}`;
 }
 
-interface NavitiaPlacesResponse {
-  places?: NavitiaPlace[];
+function shiftDate(dateKey: string, days: number): string {
+  const year = Number(dateKey.slice(0, 4));
+  const month = Number(dateKey.slice(4, 6));
+  const day = Number(dateKey.slice(6, 8));
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}${pad(shifted.getUTCMonth() + 1)}${pad(shifted.getUTCDate())}`;
 }
 
-interface NavitiaJourneysResponse {
-  journeys?: NavitiaJourney[];
-  disruptions?: NavitiaDisruption[];
+function isActive(index: TransitIndex, serviceId: string, dateKey: string): boolean {
+  return index.services[serviceId]?.includes(dateKey) ?? false;
 }
 
-function authHeader(apiKey: string): string {
-  return `Basic ${Buffer.from(`${apiKey}:`).toString('base64')}`;
-}
+type Train = { departure: string; arrival: string };
 
-async function getNavitia<T>(url: string, apiKey: string, fetchFn: typeof fetch): Promise<T> {
-  const response = await fetchFn(url, { headers: { Authorization: authHeader(apiKey) } });
-  if (!response.ok) {
-    throw new ClubError(
-      'SNCF_HTTP',
-      `Le service SNCF a renvoyé une erreur HTTP ${response.status}. Réessayez plus tard.`,
-    );
+// Count trains arriving in [start, end] (minutes of day) on a given date.
+function countTrains(
+  index: TransitIndex,
+  entries: [string, string, string][],
+  dateKey: string,
+  start: number,
+  end: number,
+): number {
+  let count = 0;
+  for (const [serviceId, , arrival] of entries) {
+    const minutes = minutesOfDay(arrival);
+    if (minutes >= start && minutes <= end && isActive(index, serviceId, dateKey)) count += 1;
   }
-  return (await response.json()) as T;
+  return count;
 }
 
-// "2026-12-13T07:30" (Europe/Paris wall clock) -> "20261213T073000".
-export function toNavitiaDateTime(date: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(date);
+// Check that a direct train reaches the station before arriveBy (local time).
+// "Disrupted" means fewer than half the usual trains in the 3 h window.
+export function checkJourney(opts: {
+  toId: string;
+  arriveBy: string;
+  index: TransitIndex;
+}): JourneyCheck {
+  const { toId, arriveBy, index } = opts;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(arriveBy);
   if (!match) {
     throw new ClubError('DATE_INVALID', "La date fournie n'est pas au format attendu.");
   }
-  return `${match[1]}${match[2]}${match[3]}T${match[4]}${match[5]}00`;
-}
 
-// "20261213T073000" -> "2026-12-13T07:30" (local ISO, no timezone suffix).
-function fromNavitiaDateTime(value: string | undefined): string | undefined {
-  const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})/.exec(value ?? '');
-  if (!match) return undefined;
-  return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}`;
-}
-
-function messageTexts(disruptions: NavitiaDisruption[] | undefined): string[] {
-  const texts: string[] = [];
-  for (const disruption of disruptions ?? []) {
-    for (const message of disruption.messages ?? []) {
-      if (message.text) texts.push(message.text);
-    }
+  const dateKey = `${match[1]}${match[2]}${match[3]}`;
+  if (dateKey < index.dateRange.from || dateKey > index.dateRange.to) {
+    throw new ClubError(
+      'TRANSIT_WINDOW',
+      "Les horaires ne sont pas encore publiés pour cette date.",
+    );
   }
-  return texts;
-}
 
-// Search stop areas by name; returns every candidate so the user can disambiguate.
-export async function findStations(
-  query: string,
-  opts: { apiKey: string; fetchFn?: typeof fetch },
-): Promise<StationCandidate[]> {
-  const { apiKey, fetchFn = globalThis.fetch } = opts;
-  const url = `${NAVITIA_BASE}/places?q=${encodeURIComponent(query)}&type[]=stop_area`;
+  const arriveMinutes = Number(match[4]) * 60 + Number(match[5]);
+  const windowStart = Math.max(0, arriveMinutes - WINDOW_MINUTES);
 
-  const data = await getNavitia<NavitiaPlacesResponse>(url, apiKey, fetchFn);
-
-  const stations: StationCandidate[] = [];
-  for (const place of data.places ?? []) {
-    const area = place.stop_area;
-    if (!area?.id || !area.name || !area.coord?.lat || !area.coord?.lon) continue;
-    stations.push({
-      id: area.id,
-      name: area.name,
-      lat: Number(area.coord.lat),
-      lon: Number(area.coord.lon),
-    });
-    if (stations.length === 5) break;
+  const trains: Train[] = [];
+  for (const [serviceId, departure, arrival] of index.arrivals[toId] ?? []) {
+    if (!isActive(index, serviceId, dateKey)) continue;
+    if (minutesOfDay(arrival) > arriveMinutes) continue;
+    trains.push({ departure, arrival });
   }
-  return stations;
-}
 
-// Check that a train actually runs from one station to another, arriving by a local time.
-export async function checkJourney(opts: {
-  fromId: string;
-  toId: string;
-  arriveBy: string;
-  apiKey: string;
-  fetchFn?: typeof fetch;
-}): Promise<JourneyCheck> {
-  const { fromId, toId, arriveBy, apiKey, fetchFn = globalThis.fetch } = opts;
-  const url =
-    `${NAVITIA_BASE}/journeys?from=${encodeURIComponent(fromId)}` +
-    `&to=${encodeURIComponent(toId)}` +
-    `&datetime=${toNavitiaDateTime(arriveBy)}` +
-    '&datetime_represents=arrival';
+  if (trains.length === 0) return { status: 'no_journey', disruptions: [] };
 
-  const data = await getNavitia<NavitiaJourneysResponse>(url, apiKey, fetchFn);
-
-  const journey = data.journeys?.[0];
-  const disruptions = [
-    ...messageTexts(data.disruptions),
-    ...messageTexts(journey?.disruptions),
-  ];
-  if (journey?.status) disruptions.push(journey.status);
-
-  const base = {
-    departure: fromNavitiaDateTime(journey?.departure_date_time),
-    arrival: fromNavitiaDateTime(journey?.arrival_date_time),
-    disruptions,
+  const best = trains.reduce((latest, train) =>
+    train.arrival > latest.arrival ? train : latest,
+  );
+  const iso = `${match[1]}-${match[2]}-${match[3]}`;
+  const times = {
+    departure: `${iso}T${best.departure}`,
+    arrival: `${iso}T${best.arrival}`,
   };
 
-  if (!journey) return { status: 'no_journey', ...base };
-  return { status: disruptions.length > 0 ? 'disrupted' : 'ok', ...base };
+  const entries = index.arrivals[toId] ?? [];
+  const dateCount = countTrains(index, entries, dateKey, windowStart, arriveMinutes);
+
+  let baseline = 0;
+  for (const days of [-7, 7]) {
+    const other = shiftDate(dateKey, days);
+    if (other < index.dateRange.from || other > index.dateRange.to) continue;
+    baseline = Math.max(baseline, countTrains(index, entries, other, windowStart, arriveMinutes));
+  }
+
+  if (baseline > 0 && dateCount < baseline / 2) {
+    const message =
+      `Travaux probables : ${dateCount} train(s) au lieu de ${baseline} habituellement ` +
+      `entre ${formatHour(windowStart)} et ${formatHour(arriveMinutes)}.`;
+    return { status: 'disrupted', ...times, disruptions: [message] };
+  }
+
+  return { status: 'ok', ...times, disruptions: [] };
 }

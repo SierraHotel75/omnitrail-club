@@ -1,8 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fetchPOIs } from '../omnitrail/osmClient';
 import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
-import { checkJourney, findStations, type JourneyCheck, type StationCandidate } from './transit';
+import {
+  checkJourney,
+  findStations,
+  type JourneyCheck,
+  type StationCandidate,
+  type TransitIndex,
+} from './transit';
 import { ClubError } from './types';
 
 export type TransitDeps = {
@@ -23,6 +31,25 @@ function requireEnv(name: string, message: string): string {
   return value;
 }
 
+let cachedIndex: { path: string; index: TransitIndex } | null = null;
+
+// Load the generated GTFS index once; a missing file fails the tool at call time.
+function loadTransitIndex(): TransitIndex {
+  const path = resolve(process.env.TRANSIT_INDEX_PATH || 'data/transit-index.json');
+  if (cachedIndex?.path === path) return cachedIndex.index;
+
+  try {
+    const index = JSON.parse(readFileSync(path, 'utf8')) as TransitIndex;
+    cachedIndex = { path, index };
+    return index;
+  } catch {
+    throw new ClubError(
+      'TRANSIT_INDEX_MISSING',
+      "Les horaires de train ne sont pas disponibles : générez data/transit-index.json avec scripts/build-transit-index.ts.",
+    );
+  }
+}
+
 export function realPlannerDeps(): PlannerDeps {
   return {
     generateRoundTrip,
@@ -38,26 +65,9 @@ export function realPlannerDeps(): PlannerDeps {
 
 export function realTransitDeps(): TransitDeps {
   return {
-    findStations: (query) =>
-      findStations(query, {
-        apiKey: requireEnv(
-          'SNCF_API_KEY',
-          'La clé SNCF_API_KEY est absente : impossible de chercher les gares.',
-        ),
-      }),
-    checkJourney: ({ stationId, arriveBy }) =>
-      checkJourney({
-        fromId: requireEnv(
-          'CLUB_HOME_STATION_ID',
-          "La gare de départ CLUB_HOME_STATION_ID n'est pas configurée.",
-        ),
-        toId: stationId,
-        arriveBy,
-        apiKey: requireEnv(
-          'SNCF_API_KEY',
-          'La clé SNCF_API_KEY est absente : impossible de vérifier les trains.',
-        ),
-      }),
+    findStations: async (query) => findStations(query, loadTransitIndex()),
+    checkJourney: async ({ stationId, arriveBy }) =>
+      checkJourney({ toId: stationId, arriveBy, index: loadTransitIndex() }),
   };
 }
 

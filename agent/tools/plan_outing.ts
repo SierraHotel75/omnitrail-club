@@ -15,7 +15,7 @@ export default defineTool({
   description:
     "Génère une sortie de club : une boucle de course à pied par groupe au départ d'une gare, avec points d'eau, météo et ravitaillement. Utilise les identifiants exacts renvoyés par find_station.",
   inputSchema: z.object({
-    stationId: z.string().min(1).describe('Identifiant Navitia de la gare (champ id de find_station).'),
+    stationId: z.string().min(1).describe('Identifiant IDFM (stop area) de la gare (champ id de find_station).'),
     stationName: z.string().min(1).describe('Nom de la gare (champ name de find_station).'),
     lat: z.number().describe('Latitude de la gare.'),
     lon: z.number().describe('Longitude de la gare.'),
