@@ -64,6 +64,18 @@ npm run eval                  # evals
 
 Keys: `AI_GATEWAY_API_KEY` (local only; on Vercel the deployment uses OIDC), `ORS_API_KEY`, `PRIM_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET_TOKEN`, `TELEGRAM_ORGANIZERS`, `TELEGRAM_SUBSCRIBERS`, `CLUB_PACERS` (`Prénom:<telegram id>`), `BLOB_READ_WRITE_TOKEN`.
 
+## Production canary
+
+The unit tests stub ORS, Overpass, Open-Meteo, PRIM and the 94 MB GTFS index, so a
+daily schedule at 06:00 Europe/Paris (`agent/schedules/canary.ts`) exercises the
+real ones without the LLM: it loads the transit index (`findStations`), checks the
+next Sunday 09:00 journey, then plans a short 8 km loop. Every run logs its JSON
+report; the organizer only gets a French alert when a step fails. `GET /eve/v1/canary/health`
+is the cheap public probe: it only loads the transit index and
+returns `{ ok, ms }` with `cache-control: no-store` (200 or 503) — no ORS or
+Overpass call. Run it locally with `npx tsx scripts/canary.ts` (loads `.env`,
+exit code 1 on failure).
+
 ## Deploy
 
 ```bash
