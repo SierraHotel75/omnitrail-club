@@ -7,6 +7,7 @@ import type {
 import { inMemoryScheduleProvider } from 'eve/schedules/testing';
 import outingChecks, {
   afterPublish,
+  checkInstruction,
   type OutingCheckPayload,
 } from '../../agent/schedules/outing-checks';
 import type { GroupPlan, OutingPlan } from '../../lib/club/planner';
@@ -163,6 +164,8 @@ describe('afterPublish', () => {
         adapterName: 'whatsapp',
         threadId: 'whatsapp:phone-id:33612345678',
       });
+      expect(payload.lat).toBe(48.844305);
+      expect(payload.lon).toBe(2.374437);
     }
 
     await writer.provider.invoke(
@@ -173,6 +176,26 @@ describe('afterPublish', () => {
     expect(writer.sends[0]).toContain('plan-1');
     expect(writer.sends[0]).toContain('check_transit');
     expect(writer.sends[0]).toContain('Paris Gare de Lyon');
+  });
+});
+
+describe('checkInstruction', () => {
+  it('tells the agent to call check_weather with the station coordinates', () => {
+    const message = checkInstruction({
+      planId: 'plan-1',
+      check: 'weather',
+      stationId: 'stop_area:SNCF:87686006',
+      stationName: 'Paris Gare de Lyon',
+      lat: 48.844305,
+      lon: 2.374437,
+      date: '2026-12-13T09:00',
+      notify: { adapterName: 'whatsapp', threadId: 'whatsapp:phone-id:33612345678' },
+    });
+
+    expect(message).toContain('check_weather');
+    expect(message).toContain('48.844305');
+    expect(message).toContain('2.374437');
+    expect(message).toContain('2026-12-13T09:00');
   });
 });
 
@@ -187,6 +210,8 @@ describe('outing-checks schedule', () => {
         check: 'feedback',
         stationId: 'stop_area:SNCF:87686006',
         stationName: 'Paris Gare de Lyon',
+        lat: 48.844305,
+        lon: 2.374437,
         date: '2026-12-13T09:00',
         notify: { adapterName: 'whatsapp', threadId: 'whatsapp:phone-id:33612345678' },
       },

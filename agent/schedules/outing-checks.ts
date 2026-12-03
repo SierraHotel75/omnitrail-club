@@ -12,6 +12,8 @@ const checkPayloadSchema = z
     check: z.enum(CHECK_KINDS),
     stationId: z.string().min(1),
     stationName: z.string().min(1),
+    lat: z.number(),
+    lon: z.number(),
     date: z.string().min(1),
     notify: z
       .object({
@@ -42,7 +44,7 @@ function organizerTarget(): OutingCheckPayload['notify'] | null {
 }
 
 export function checkInstruction(payload: OutingCheckPayload): string {
-  const { planId, check, stationId, stationName, date } = payload;
+  const { planId, check, stationId, stationName, lat, lon, date } = payload;
   switch (check) {
     case 'transit':
       return (
@@ -53,7 +55,8 @@ export function checkInstruction(payload: OutingCheckPayload): string {
     case 'weather':
       return (
         `Vérification automatique (météo) pour la sortie ${planId} à ${stationName} le ${date} : ` +
-        `vérifie les prévisions (pluie, vent, température) ; si elles sont mauvaises, ` +
+        `appelle check_weather avec lat ${lat}, lon ${lon}, date "${date}" ; ` +
+        `si des alertes (pluie, vent, chaleur, gel) sont renvoyées, ` +
         `propose une alternative à l'organisateur et prépare une alerte send_alert.`
       );
     case 'feedback':
@@ -101,6 +104,8 @@ export async function afterPublish(
         check,
         stationId: plan.station.id,
         stationName: plan.station.name,
+        lat: plan.station.lat,
+        lon: plan.station.lon,
         date: plan.date,
         notify,
       },

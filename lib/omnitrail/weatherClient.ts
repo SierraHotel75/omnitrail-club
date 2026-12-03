@@ -2,6 +2,9 @@ export interface HourlyWeather {
   timestampSec: number;
   temperatureC: number;
   isRaining: boolean;
+  precipitationMm?: number;
+  precipitationProbabilityPct?: number;
+  windSpeedKmh?: number;
 }
 
 export async function fetchWeather(lat: number, lon: number, startDate: Date, days: number = 3): Promise<HourlyWeather[]> {
@@ -29,9 +32,9 @@ export async function fetchWeather(lat: number, lon: number, startDate: Date, da
 
   let url = '';
   if (useHistorical) {
-    url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}&start_date=${startStr}&end_date=${endStr}&hourly=temperature_2m,precipitation`;
+    url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lon}&start_date=${startStr}&end_date=${endStr}&hourly=temperature_2m,precipitation,wind_speed_10m`;
   } else {
-    url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&start_date=${startStr}&end_date=${endStr}&hourly=temperature_2m,precipitation`;
+    url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&start_date=${startStr}&end_date=${endStr}&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m`;
   }
 
   try {
@@ -57,8 +60,15 @@ export async function fetchWeather(lat: number, lon: number, startDate: Date, da
       
       hourlyData.push({
         timestampSec: Math.floor(weatherDate.getTime() / 1000),
-        temperatureC: data.hourly.temperature_2m[i] || 15,
-        isRaining: (data.hourly.precipitation[i] || 0) > 0.5 // More than 0.5mm/h
+        temperatureC: data.hourly.temperature_2m[i] ?? 15,
+        isRaining: (data.hourly.precipitation[i] || 0) > 0.5, // More than 0.5mm/h
+        precipitationMm: data.hourly.precipitation[i] ?? 0,
+        ...(typeof data.hourly.precipitation_probability?.[i] === 'number'
+          ? { precipitationProbabilityPct: data.hourly.precipitation_probability[i] }
+          : {}),
+        ...(typeof data.hourly.wind_speed_10m?.[i] === 'number'
+          ? { windSpeedKmh: data.hourly.wind_speed_10m[i] }
+          : {}),
       });
     }
     

@@ -50,7 +50,7 @@ const MIN_DISTANCE_KM = 3;
 const MAX_DISTANCE_KM = 60;
 const WATER_RADIUS_M = 200;
 // 14, not 16: omnitrail fetchWeather silently switches to last-year archive data beyond 14 days.
-const WEATHER_HORIZON_DAYS = 14;
+export const WEATHER_HORIZON_DAYS = 14;
 const MS_PER_DAY = 24 * 3600 * 1000;
 const WEATHER_UNAVAILABLE_NOTE =
   'Prévisions météo indisponibles : température maximale inconnue.';
@@ -67,7 +67,7 @@ const parisFormatter = new Intl.DateTimeFormat('en-CA', {
 });
 
 // Wall-clock instant (as UTC ms) of a Date seen from Europe/Paris.
-function parisWallClockMs(date: Date): number {
+export function parisWallClockMs(date: Date): number {
   const parts: Record<string, string> = {};
   for (const part of parisFormatter.formatToParts(date)) {
     if (part.type !== 'literal') parts[part.type] = part.value;
@@ -83,7 +83,7 @@ function parisWallClockMs(date: Date): number {
 }
 
 // Parse a Europe/Paris local ISO start ("2026-12-05T09:00") as a wall-clock UTC ms.
-function parseLocalStart(date: string): number {
+export function parseLocalStart(date: string): number {
   const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(date);
   if (!match) {
     throw new ClubError('DATE_INVALID', "La date fournie n'est pas au format attendu.");

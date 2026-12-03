@@ -5,7 +5,7 @@ import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
 import { fetchStationDisruptions } from './prim';
-import {
+import type { WeatherDeps } from './weather';import {
   checkJourney,
   findStations,
   type JourneyCheck,
@@ -22,6 +22,7 @@ export type TransitDeps = {
 export type ClubDeps = {
   planner: PlannerDeps;
   transit: TransitDeps;
+  weather: WeatherDeps;
 };
 
 // Read at call time so a missing key fails the tool with a clear message,
@@ -108,6 +109,10 @@ export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): Tra
   };
 }
 
+export function realWeatherDeps(): WeatherDeps {
+  return { fetchWeather, now: () => new Date() };
+}
+
 export function realDeps(): ClubDeps {
   // Getters: a missing ORS key must not break the transit tools, and vice versa.
   return {
@@ -116,6 +121,9 @@ export function realDeps(): ClubDeps {
     },
     get transit() {
       return realTransitDeps();
+    },
+    get weather() {
+      return realWeatherDeps();
     },
   };
 }

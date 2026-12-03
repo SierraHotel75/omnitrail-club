@@ -86,6 +86,10 @@ function makeDeps(): ClubDeps {
   };
   return {
     planner,
+    weather: {
+      fetchWeather: planner.fetchWeather,
+      now: planner.now,
+    },
     transit: {
       findStations: vi.fn(async () => candidates),
       checkJourney: vi.fn(async () => journey),
