@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import { formatOutingPlan, formatTransitAlert } from '../../lib/club/format';
+import type { GroupPlan, OutingPlan } from '../../lib/club/planner';
+import type { GroupId } from '../../lib/club/types';
+
+const station = {
+  id: 'stop_area:SNCF:87686006',
+  name: 'Paris Gare de Lyon',
+  lat: 48.844305,
+  lon: 2.374437,
+};
+
+function group(
+  id: GroupId,
+  overrides: Partial<GroupPlan> = {},
+): GroupPlan {
+  return {
+    group: id,
+    targetKm: 10,
+    actualKm: 10.2,
+    elevationGainM: 120,
+    estimatedTimeHours: 1.26,
+    waterPoints: [
+      { name: 'Fontaine X', kmFromStart: 3.4 },
+      { name: 'Fontaine Y', kmFromStart: 7.1 },
+    ],
+    longestDryKm: 4.2,
+    supplies: {
+      waterTotalMl: 1000,
+      waterCarryMl: 500,
+      foodKcal: 315,
+      gels: 4,
+      ratePerHourMl: 500,
+    },
+    gpx: '<gpx />',
+    seed: 2,
+    ...overrides,
+  };
+}
+
+function plan(overrides: Partial<OutingPlan> = {}): OutingPlan {
+  return {
+    id: 'plan-1',
+    station,
+    date: '2026-12-13T09:00',
+    maxTempC: 18,
+    weatherNote: null,
+    groups: [group('easy')],
+    ...overrides,
+  };
+}
+
+describe('formatOutingPlan', () => {
+  it('writes a French WhatsApp header with station and date', () => {
+    const message = formatOutingPlan(plan());
+
+    expect(message).toContain('Paris Gare de Lyon');
+    expect(message).toContain('dimanche 13 décembre, 9 h 00');
+  });
+
+  it('formats each group on one bold line with a decimal comma', () => {
+    const message = formatOutingPlan(
+      plan({ groups: [group('easy'), group('intermediate'), group('fast')] }),
+    );
+
+    for (const label of ['Easy', 'Intermediate', 'Fast']) {
+      expect(message).toContain(`*${label}`);
+    }
+    expect(message).toContain('10,2 km');
+    expect(message).toContain('D+ 120 m');
+    expect(message).toContain('~1 h 16');
+  });
+
+  it('writes water, food and water points in French', () => {
+    const message = formatOutingPlan(plan());
+
+    expect(message).toContain("💧 Eau : 0,5 L au départ (1 L sur la sortie)");
+    expect(message).toContain('🍫 Nourriture : 315 kcal (4 gels)');
+    expect(message).toContain("🚰 Points d'eau : km 3,4 Fontaine X, km 7,1 Fontaine Y");
+  });
+
+  it('says no water point was found instead of an empty list', () => {
+    const message = formatOutingPlan(plan({ groups: [group('easy', { waterPoints: [] })] }));
+
+    expect(message).toContain("🚰 Aucun point d'eau trouvé");
+  });
+
+  it('includes the weather note when present', () => {
+    const note = 'Prévisions météo indisponibles : température maximale inconnue.';
+    const message = formatOutingPlan(plan({ weatherNote: note, maxTempC: null }));
+
+    expect(message).toContain(note);
+  });
+
+  it('stays under the 4096-char WhatsApp limit with 3 groups and 30 water points', () => {
+    const waterPoints = Array.from({ length: 30 }, (_, index) => ({
+      name: `Fontaine numéro ${index + 1}`,
+      kmFromStart: index * 1.3,
+    }));
+    const message = formatOutingPlan(
+      plan({
+        groups: [
+          group('easy', { waterPoints }),
+          group('intermediate', { waterPoints }),
+          group('fast', { waterPoints }),
+        ],
+      }),
+    );
+
+    expect(message.length).toBeLessThanOrEqual(4096);
+    expect(message).toContain('… et');
+    expect(message).toContain('autres');
+  });
+});
+
+describe('formatTransitAlert', () => {
+  const target = { station, date: '2026-12-13T09:00' };
+
+  it('confirms a clean journey with departure and arrival times', () => {
+    const message = formatTransitAlert(target, {
+      status: 'ok',
+      departure: '2026-12-13T06:30',
+      arrival: '2026-12-13T07:35',
+      disruptions: [],
+    });
+
+    expect(message).toContain('✅');
+    expect(message).toContain('Paris Gare de Lyon');
+    expect(message).toContain('dimanche 13 décembre');
+    expect(message).toContain('6 h 30');
+    expect(message).toContain('7 h 35');
+  });
+
+  it('lists disruption messages', () => {
+    const message = formatTransitAlert(target, {
+      status: 'disrupted',
+      departure: '2026-12-13T06:30',
+      arrival: '2026-12-13T07:35',
+      disruptions: ['Travaux entre Paris et Creil.'],
+    });
+
+    expect(message).toContain('⚠️');
+    expect(message).toContain('Travaux entre Paris et Creil.');
+  });
+
+  it('says no train was found for no_journey', () => {
+    const message = formatTransitAlert(target, {
+      status: 'no_journey',
+      disruptions: [],
+    });
+
+    expect(message).toContain('❌');
+    expect(message).toContain('Aucun train');
+    expect(message).toContain('Paris Gare de Lyon');
+  });
+});
