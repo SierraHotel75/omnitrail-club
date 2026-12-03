@@ -1,0 +1,13 @@
+{
+  "journeys": [
+    {
+      "status": "",
+      "departure_date_time": "20261213T063000",
+      "arrival_date_time": "20261213T073500",
+      "duration": 3900,
+      "sections": []
+    }
+  ],
+  "disruptions": [],
+  "feed_publishers": []
+}

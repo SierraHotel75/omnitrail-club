@@ -1,0 +1,44 @@
+{
+  "places": [
+    {
+      "id": "stop_area:SNCF:87271016",
+      "name": "Chantilly - Gouvieux (Chantilly)",
+      "quality": 83,
+      "stop_area": {
+        "id": "stop_area:SNCF:87271016",
+        "name": "Chantilly - Gouvieux (Chantilly)",
+        "coord": { "lat": "49.184024", "lon": "2.474886" }
+      }
+    },
+    {
+      "id": "stop_area:SNCF:87001234",
+      "name": "Chantilly Centre (Chantilly)",
+      "quality": 70,
+      "stop_area": {
+        "id": "stop_area:SNCF:87001234",
+        "name": "Chantilly Centre (Chantilly)",
+        "coord": { "lat": "49.192345", "lon": "2.470123" }
+      }
+    },
+    {
+      "id": "stop_area:SNCF:87005678",
+      "name": "Gare de Chantilly (Chantilly)",
+      "quality": 64,
+      "stop_area": {
+        "id": "stop_area:SNCF:87005678",
+        "name": "Gare de Chantilly (Chantilly)",
+        "coord": { "lat": "49.188765", "lon": "2.468901" }
+      }
+    },
+    {
+      "id": "poi:SNCF:chantilly-forest",
+      "name": "Forêt de Chantilly (Chantilly)",
+      "quality": 40
+    },
+    {
+      "id": "addr:SNCF:2 rue de Paris, Chantilly",
+      "name": "2 rue de Paris (Chantilly)",
+      "quality": 30
+    }
+  ]
+}
