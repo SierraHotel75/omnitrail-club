@@ -1,4 +1,5 @@
 import type { ToolContext } from 'eve/tools';
+import { sendTo } from './channel';
 import type { OutingPlan } from './planner';
 import { getPlan } from './store';
 import { getSubscribers } from './subscribers';
@@ -59,31 +60,13 @@ export function setSenderForTests(sender: TextSender | null): void {
 }
 
 // context.to starts a session on the destination channel, which is how eve posts
-// proactively to a WhatsApp thread. The adapter's thread id is
-// whatsapp:{phoneNumberId}:{userWaId}.
-async function sendThroughWhatsApp(
-  ctx: ToolContext,
-  recipient: string,
-  text: string,
-): Promise<void> {
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!phoneNumberId) {
-    throw new ClubError(
-      'MISSING_ENV',
-      'WHATSAPP_PHONE_NUMBER_ID est absente : impossible d’envoyer le message WhatsApp.',
-    );
-  }
-  const { default: whatsapp } = await import('../../agent/channels/whatsapp');
-  await ctx
-    .to(whatsapp, { adapterName: 'whatsapp', threadId: `whatsapp:${phoneNumberId}:${recipient}` })
-    .send(text, { auth: null });
-}
-
+// proactively. channel.ts builds the Telegram chatId target or the WhatsApp
+// whatsapp:{phoneNumberId}:{userWaId} thread id.
 export async function sendToSubscribers(ctx: ToolContext, text: string): Promise<string[]> {
   const recipients = getSubscribers();
   for (const recipient of recipients) {
     if (testSender) await testSender(recipient, text);
-    else await sendThroughWhatsApp(ctx, recipient, text);
+    else await sendTo(ctx, recipient, text);
   }
   return recipients;
 }

@@ -84,12 +84,14 @@ async function run<T>(result: T | Promise<T> | AsyncIterable<T>): Promise<T> {
 }
 
 beforeEach(() => {
+  process.env.CLUB_CHANNEL = 'whatsapp';
   process.env.CLUB_SUBSCRIBERS = '33612345678, +33 6 98 76 54 32';
   savePlan(plan());
 });
 
 afterEach(() => {
   resetPublishStateForTests();
+  delete process.env.CLUB_CHANNEL;
   delete process.env.CLUB_SUBSCRIBERS;
 });
 

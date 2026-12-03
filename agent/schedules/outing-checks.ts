@@ -1,8 +1,9 @@
 import { defineDynamicSchedules, schedules, type ScheduleClientCreate } from 'eve/schedules';
 import { z } from 'zod';
+import { sendTo } from '../../lib/club/channel';
 import { checkTimes } from '../../lib/club/checks';
 import type { OutingPlan } from '../../lib/club/planner';
-import { getSubscribers } from '../../lib/club/subscribers';
+import { organizerId } from '../../lib/club/subscribers';
 
 const CHECK_KINDS = ['transit', 'weather', 'feedback'] as const;
 
@@ -17,8 +18,7 @@ const checkPayloadSchema = z
     date: z.string().min(1),
     notify: z
       .object({
-        adapterName: z.string().min(1),
-        threadId: z.string().min(1),
+        recipient: z.string().min(1),
       })
       .strict(),
   })
@@ -32,15 +32,9 @@ export type CheckScheduleWriter = {
 };
 
 // The publish tool has no access to the current thread, so the organizer
-// conversation is the first WhatsApp number from CLUB_ORGANIZERS.
-function organizerTarget(): OutingCheckPayload['notify'] | null {
-  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  const [organizer] = getSubscribers(process.env.CLUB_ORGANIZERS);
-  if (!phoneNumberId || !organizer) return null;
-  return {
-    adapterName: 'whatsapp',
-    threadId: `whatsapp:${phoneNumberId}:${organizer}`,
-  };
+// conversation is the first id of the active channel's organizer list.
+function organizerTarget(): string | null {
+  return organizerId();
 }
 
 export function checkInstruction(payload: OutingCheckPayload): string {
@@ -73,9 +67,8 @@ const outingChecks = defineDynamicSchedules({
   tool: false,
   auth: () => ({ attributes: {} }),
   async run({ payload, to }) {
-    // Lazy import: a missing WhatsApp credential must not break module loading.
-    const { default: whatsapp } = await import('../channels/whatsapp');
-    await to(whatsapp, payload.notify).send(checkInstruction(payload));
+    // Lazy channel import in sendTo: missing credentials must not break loading.
+    await sendTo({ to }, payload.notify.recipient, checkInstruction(payload));
   },
 });
 
@@ -85,8 +78,8 @@ export async function afterPublish(
   plan: OutingPlan,
   writer?: CheckScheduleWriter,
 ): Promise<void> {
-  const notify = organizerTarget();
-  if (!notify) return;
+  const recipient = organizerTarget();
+  if (!recipient) return;
 
   const client = writer ?? (await schedules(outingChecks));
   const slowestHours = plan.groups.reduce(
@@ -107,7 +100,7 @@ export async function afterPublish(
         lat: plan.station.lat,
         lon: plan.station.lon,
         date: plan.date,
-        notify,
+        notify: { recipient },
       },
     });
   }

@@ -15,6 +15,7 @@ import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import type { GroupId } from '../../lib/club/types';
 
 const ENV_KEYS = [
+  'CLUB_CHANNEL',
   'CLUB_ORGANIZERS',
   'WHATSAPP_ACCESS_TOKEN',
   'WHATSAPP_APP_SECRET',
@@ -26,6 +27,7 @@ let previousEnv: Record<string, string | undefined>;
 
 beforeEach(() => {
   previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+  process.env.CLUB_CHANNEL = 'whatsapp';
   process.env.CLUB_ORGANIZERS = '+33 6 12 34 56 78, 33698765432';
   process.env.WHATSAPP_ACCESS_TOKEN = 'x';
   process.env.WHATSAPP_APP_SECRET = 'x';
@@ -170,10 +172,7 @@ describe('afterPublish', () => {
       'feedback',
     ]);
     for (const payload of writer.payloads) {
-      expect(payload.notify).toEqual({
-        adapterName: 'whatsapp',
-        threadId: 'whatsapp:phone-id:33612345678',
-      });
+      expect(payload.notify).toEqual({ recipient: '33612345678' });
       expect(payload.lat).toBe(48.844305);
       expect(payload.lon).toBe(2.374437);
     }
@@ -199,7 +198,7 @@ describe('checkInstruction', () => {
       lat: 48.844305,
       lon: 2.374437,
       date: '2026-12-13T09:00',
-      notify: { adapterName: 'whatsapp', threadId: 'whatsapp:phone-id:33612345678' },
+      notify: { recipient: '33612345678' },
     });
 
     expect(message).toContain('check_weather');
@@ -223,7 +222,7 @@ describe('outing-checks schedule', () => {
         lat: 48.844305,
         lon: 2.374437,
         date: '2026-12-13T09:00',
-        notify: { adapterName: 'whatsapp', threadId: 'whatsapp:phone-id:33612345678' },
+        notify: { recipient: '33612345678' },
       },
       occurrence: {
         executionId: 'exec-2',
