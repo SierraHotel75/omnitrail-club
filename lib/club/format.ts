@@ -117,13 +117,13 @@ export function formatTransitAlert(
     message = `❌ Aucun train trouvé le ${day} pour ${plan.station.name}.`;
   } else if (check.status === 'disrupted') {
     const details = check.disruptions.length > 0 ? ` : ${check.disruptions.join(' ; ')}` : '';
-    message = `⚠️ Trains perturbés le ${day} depuis ${plan.station.name}${details}`;
+    message = `⚠️ Trains perturbés le ${day} vers ${plan.station.name}${details}`;
   } else {
     const times =
       check.departure && check.arrival
         ? `Départ ${formatTime(check.departure)}, arrivée ${formatTime(check.arrival)}.`
         : 'Trajet confirmé.';
-    message = `✅ Trains OK le ${day} depuis ${plan.station.name}. ${times}`;
+    message = `✅ Trains OK le ${day} vers ${plan.station.name}. ${times}`;
   }
 
   return clampToWhatsApp(message);
