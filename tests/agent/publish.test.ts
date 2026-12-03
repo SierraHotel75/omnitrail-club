@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { afterPublish } from '../../agent/schedules/outing-checks';
 import publishOutingTool from '../../agent/tools/publish_outing';
@@ -9,7 +10,7 @@ import {
   setSenderForTests,
   wasSent,
 } from '../../lib/club/publish';
-import { savePlan } from '../../lib/club/store';
+import { savePlan, setStoreBackendForTests } from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
 import { ClubError, type GroupId } from '../../lib/club/types';
 
@@ -295,5 +296,54 @@ describe('send_alert tool', () => {
 
     expect(error).toBeInstanceOf(ClubError);
     expect((error as ClubError).code).toBe('PLAN_NOT_FOUND');
+  });
+
+  it('hashes the alert text so long alerts with slashes stay one marker segment', async () => {
+    const documents = new Map<string, string>();
+    setStoreBackendForTests({
+      async get(path) {
+        return documents.get(path) ?? null;
+      },
+      async put(path, body) {
+        documents.set(path, body);
+      },
+      async list(prefix) {
+        return [...documents.keys()].filter((path) => path.startsWith(prefix));
+      },
+    });
+
+    try {
+      await savePlan(plan());
+      const sender = vi.fn();
+      setSenderForTests(sender);
+      const longText = 'a/'.repeat(2000);
+      const hash = createHash('sha256').update(longText).digest('hex').slice(0, 16);
+
+      const output = await run(
+        sendAlertTool.execute({ planId: 'plan-1', text: longText }, {} as never),
+      );
+      expect(output.status).toBe('sent');
+      expect(sender).toHaveBeenCalledTimes(2);
+
+      const marker = `club/sent/send_alert-plan-1:${hash}.json`;
+      expect(documents.has(marker)).toBe(true);
+      const markerPath = [...documents.keys()].find((path) => path.startsWith('club/sent/'));
+      expect(markerPath).toBe(marker);
+      expect(markerPath?.slice('club/sent/'.length)).not.toContain('/');
+
+      const second = await run(
+        sendAlertTool.execute({ planId: 'plan-1', text: longText }, {} as never),
+      );
+      expect(second.status).toBe('already_sent');
+      expect(sender).toHaveBeenCalledTimes(2);
+
+      const other = await run(
+        sendAlertTool.execute({ planId: 'plan-1', text: 'Autre alerte.' }, {} as never),
+      );
+      expect(other.status).toBe('sent');
+      expect(sender).toHaveBeenCalledTimes(4);
+    } finally {
+      setStoreBackendForTests(null);
+    }
   });
 });

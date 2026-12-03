@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { defineTool } from 'eve/tools';
 import { always } from 'eve/tools/approval';
 import { z } from 'zod';
@@ -26,8 +27,9 @@ export default defineTool({
   },
   async execute({ planId, text }, ctx) {
     await requirePlan(planId);
-    // Keyed on the text too: J-1 and J0 checks send different alerts for the same outing.
-    const alertKey = `${planId}:${text}`;
+    // Keyed on a hash of the text: J-1 and J0 checks send different alerts for
+    // the same outing, while the text stays a safe single path segment.
+    const alertKey = `${planId}:${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
     if (await wasSent(alertKey, 'send_alert')) {
       return { status: 'already_sent' as const, planId, sent: [], failed: [] };
     }
