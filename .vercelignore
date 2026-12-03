@@ -7,3 +7,4 @@ scripts/try-plan.ts
 .eve/
 .output/
 .superpowers/
+pr-review/
