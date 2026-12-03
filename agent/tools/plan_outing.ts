@@ -50,7 +50,7 @@ export default defineTool({
       },
       getDeps().planner,
     );
-    savePlan(plan);
+    await savePlan(plan);
     return { plan, message: formatOutingPlan(plan) };
   },
   toModelOutput(output) {

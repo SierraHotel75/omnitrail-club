@@ -15,6 +15,7 @@
   "dependencies": {
     "@chat-adapter/state-memory": "4.45.0",
     "@chat-adapter/whatsapp": "4.45.0",
+    "@vercel/blob": "2.9.0",
     "ai": "^7.0.188",
     "chat": "4.45.0",
     "eve": "1.6.1",

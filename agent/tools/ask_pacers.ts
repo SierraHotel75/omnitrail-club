@@ -10,11 +10,16 @@ import {
   parsePacerSheet,
   pacerRecipient,
 } from '../../lib/club/pacers';
+import type { OutingPlan } from '../../lib/club/planner';
 import { requirePlan, sendText } from '../../lib/club/publish';
-import { getPacerRequests, savePacerRequests, type PacerRequests } from '../../lib/club/store';
+import {
+  getCachedPlan,
+  getPacerRequests,
+  savePacerRequests,
+  type PacerRequests,
+} from '../../lib/club/store';
 
-function countToAsk(planId: string): number | null {
-  const plan = requirePlan(planId);
+function countToAsk(plan: OutingPlan): number | null {
   try {
     const slots = parsePacerSheet(getDeps().pacers.fetchPacerSheet());
     return availablePacers(slots, plan.date).filter((pacer) =>
@@ -34,8 +39,11 @@ export default defineTool({
   approval: {
     request: always(),
     prompt: ({ input }) => {
-      const plan = requirePlan(input.planId);
-      const count = countToAsk(input.planId);
+      // eve's approval prompt is synchronous: use the read-through cache that
+      // plan_outing/savePlan filled earlier in the conversation.
+      const plan = getCachedPlan(input.planId);
+      if (!plan) return 'Demander aux pacers disponibles de valider cette sortie ?';
+      const count = countToAsk(plan);
       if (count === null) {
         return `Demander aux pacers disponibles de valider la sortie ${plan.station.name} du ${formatDay(plan.date)} ?`;
       }
@@ -46,7 +54,7 @@ export default defineTool({
     },
   },
   async execute({ planId }, ctx) {
-    const plan = requirePlan(planId);
+    const plan = await requirePlan(planId);
     if (await getPacerRequests(planId)) {
       return {
         status: 'already_asked' as const,

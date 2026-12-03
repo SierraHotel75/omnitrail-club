@@ -118,7 +118,7 @@ describe('plan_outing tool', () => {
       loopsKm: { main: baseKm },
     }, {} as never));
 
-    expect(getPlan(output.plan.id)).toEqual(output.plan);
+    expect(await getPlan(output.plan.id)).toEqual(output.plan);
     expect(output.plan.groups.map((group) => group.group)).toEqual([
       'easy',
       'intermediate',

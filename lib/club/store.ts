@@ -1,16 +1,157 @@
+import { get as getBlob, list as listBlobs, put as putBlob } from '@vercel/blob';
 import type { OutingPlan } from './planner';
 import type { GroupId } from './types';
 
-// shortcut: in-memory, lost on cold start; move to Vercel Blob/drive in the refining loop (challenge case 04)
-const plans = new Map<string, OutingPlan>();
+// One small backend interface keeps plans, pacer requests and publish markers
+// on the same durable storage. JSON documents only, no need for a database.
+export type StoreBackend = {
+  get(path: string): Promise<string | null>;
+  put(path: string, body: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+};
 
-export function savePlan(plan: OutingPlan): void {
-  plans.set(plan.id, plan);
+const PLAN_PREFIX = 'club/plans/';
+const PACER_PREFIX = 'club/pacers/';
+const SENT_PREFIX = 'club/sent/';
+export const TRANSIT_INDEX_BLOB_PATH = 'club/transit-index.json';
+
+function planPath(id: string): string {
+  return `${PLAN_PREFIX}${id}.json`;
 }
 
-export function getPlan(id: string): OutingPlan | undefined {
-  return plans.get(id);
+function pacerPath(planId: string): string {
+  return `${PACER_PREFIX}${planId}.json`;
 }
+
+// A slash or a query character in an alert key would create another path
+// segment and make the marker unreadable; encode just those characters so the
+// usual `club/sent/publish_outing-<planId>.json` path stays literal.
+function safeSegment(value: string): string {
+  return value.replace(/[\\/#?%]/g, (character) => {
+    return `%${character.charCodeAt(0).toString(16).toUpperCase()}`;
+  });
+}
+
+function sentPath(tool: string, planId: string): string {
+  return `${SENT_PREFIX}${safeSegment(tool)}-${safeSegment(planId)}.json`;
+}
+
+// ----- Backends ------------------------------------------------------------
+
+// shortcut: memory backend for dev and tests only
+const memoryDocuments = new Map<string, string>();
+
+const memoryBackend: StoreBackend = {
+  async get(path) {
+    return memoryDocuments.get(path) ?? null;
+  },
+  async put(path, body) {
+    memoryDocuments.set(path, body);
+  },
+  async list(prefix) {
+    return [...memoryDocuments.keys()].filter((path) => path.startsWith(prefix));
+  },
+};
+
+function createBlobBackend(token: string): StoreBackend {
+  return {
+    async get(path) {
+      const result = await getBlob(path, { access: 'private', token, useCache: false });
+      if (!result || result.statusCode !== 200) return null;
+      return new Response(result.stream).text();
+    },
+    async put(path, body) {
+      await putBlob(path, body, {
+        access: 'private',
+        token,
+        addRandomSuffix: false,
+        allowOverwrite: true,
+        contentType: 'application/json',
+        cacheControlMaxAge: 60,
+      });
+    },
+    async list(prefix) {
+      const paths: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await listBlobs({ prefix, token, cursor, limit: 1000 });
+        for (const blob of page.blobs) paths.push(blob.pathname);
+        cursor = page.hasMore ? page.cursor : undefined;
+      } while (cursor);
+      return paths;
+    },
+  };
+}
+
+let backendOverride: StoreBackend | null = null;
+let blobBackendCache: { token: string; backend: StoreBackend } | null = null;
+
+// Chosen at call time: a deployment with a Blob token is durable across cold
+// starts, a local dev or test process keeps everything in memory.
+function getBackend(): StoreBackend {
+  if (backendOverride) return backendOverride;
+
+  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  if (!token) return memoryBackend;
+
+  if (blobBackendCache?.token !== token) {
+    blobBackendCache = { token, backend: createBlobBackend(token) };
+  }
+  return blobBackendCache.backend;
+}
+
+export function setStoreBackendForTests(backend: StoreBackend | null): void {
+  backendOverride = backend;
+  planCache.clear();
+}
+
+export function resetStoreForTests(): void {
+  backendOverride = null;
+  blobBackendCache = null;
+  memoryDocuments.clear();
+  planCache.clear();
+}
+
+export function clearMemoryDocumentsForTests(prefix: string): void {
+  for (const path of [...memoryDocuments.keys()]) {
+    if (path.startsWith(prefix)) memoryDocuments.delete(path);
+  }
+}
+
+export async function readStoreDocument(path: string): Promise<string | null> {
+  return getBackend().get(path);
+}
+
+// ----- Plans ---------------------------------------------------------------
+
+// Read-through cache: eve's approval prompt is synchronous, so it reads the
+// plan here while tools always await getPlan. savePlan fills it first, which
+// covers the normal "plan_outing then publish_outing" turn.
+const planCache = new Map<string, OutingPlan>();
+
+export async function savePlan(plan: OutingPlan): Promise<void> {
+  planCache.set(plan.id, plan);
+  await getBackend().put(planPath(plan.id), JSON.stringify(plan));
+}
+
+export async function getPlan(id: string): Promise<OutingPlan | undefined> {
+  const cached = planCache.get(id);
+  if (cached) return cached;
+
+  const body = await getBackend().get(planPath(id));
+  if (!body) return undefined;
+
+  const plan = JSON.parse(body) as OutingPlan;
+  planCache.set(id, plan);
+  return plan;
+}
+
+// Synchronous view for the approval prompts, which cannot await.
+export function getCachedPlan(id: string): OutingPlan | undefined {
+  return planCache.get(id);
+}
+
+// ----- Pacer requests ------------------------------------------------------
 
 export type PacerAnswer = 'pending' | 'yes' | 'no';
 
@@ -27,18 +168,51 @@ export type PacerRequests = {
   requests: Record<string, PacerRequest>;
 };
 
-// shortcut: in-memory; moved to Vercel Blob in Task 15
-const pacerRequests = new Map<string, PacerRequests>();
+type StoredPacerRequests = PacerRequests & { savedAt: number };
+
+function parseStoredPacerRequests(body: string): StoredPacerRequests | null {
+  try {
+    const parsed = JSON.parse(body) as Partial<StoredPacerRequests>;
+    if (typeof parsed.date !== 'string' || typeof parsed.station !== 'string') return null;
+    if (!parsed.requests || typeof parsed.requests !== 'object') return null;
+    return {
+      date: parsed.date,
+      station: parsed.station,
+      requests: parsed.requests,
+      savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : 0,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function savePacerRequests(
   planId: string,
   requests: PacerRequests,
 ): Promise<void> {
-  pacerRequests.set(planId, requests);
+  const backend = getBackend();
+  const path = pacerPath(planId);
+
+  // Keep the first save time: answering an older request must not make it the
+  // "most recent plan" for the next reply.
+  let savedAt = Date.now();
+  const existing = await backend.get(path);
+  if (existing) {
+    const previous = parseStoredPacerRequests(existing);
+    if (previous?.savedAt) savedAt = previous.savedAt;
+  }
+
+  const stored: StoredPacerRequests = { ...requests, savedAt };
+  await backend.put(path, JSON.stringify(stored));
 }
 
 export async function getPacerRequests(planId: string): Promise<PacerRequests | undefined> {
-  return pacerRequests.get(planId);
+  const body = await getBackend().get(pacerPath(planId));
+  if (!body) return undefined;
+
+  const stored = parseStoredPacerRequests(body);
+  if (!stored) return undefined;
+  return { date: stored.date, station: stored.station, requests: stored.requests };
 }
 
 // The most recent plan wins: a pacer answering an old request still updates the
@@ -46,13 +220,46 @@ export async function getPacerRequests(planId: string): Promise<PacerRequests | 
 export async function findPendingRequestFor(
   senderId: string,
 ): Promise<({ planId: string; id: string } & PacerRequest) | undefined> {
-  for (const [planId, stored] of [...pacerRequests.entries()].reverse()) {
-    const entry = stored.requests[senderId];
+  const backend = getBackend();
+  const paths = await backend.list(PACER_PREFIX);
+
+  const stored = (
+    await Promise.all(
+      paths.map(async (path) => {
+        const body = await backend.get(path);
+        if (!body) return null;
+        const requests = parseStoredPacerRequests(body);
+        if (!requests) return null;
+        const planId = path.slice(PACER_PREFIX.length, -'.json'.length);
+        return { planId, requests };
+      }),
+    )
+  )
+    .filter((entry): entry is { planId: string; requests: StoredPacerRequests } => entry !== null)
+    .sort((left, right) => left.requests.savedAt - right.requests.savedAt);
+
+  // Newest document last: walk backwards like the previous Map insertion order.
+  for (const { planId, requests } of stored.reverse()) {
+    const entry = requests.requests[senderId];
     if (entry?.answer === 'pending') return { planId, id: senderId, ...entry };
   }
   return undefined;
 }
 
 export function resetPacerStateForTests(): void {
-  pacerRequests.clear();
+  clearMemoryDocumentsForTests(PACER_PREFIX);
+}
+
+// ----- Publish markers -----------------------------------------------------
+
+export async function wasSent(planId: string, tool: string): Promise<boolean> {
+  return (await getBackend().get(sentPath(tool, planId))) !== null;
+}
+
+export async function markSent(planId: string, tool: string): Promise<void> {
+  await getBackend().put(sentPath(tool, planId), JSON.stringify({ sentAt: Date.now() }));
+}
+
+export function clearSentMarkersForTests(): void {
+  clearMemoryDocumentsForTests(SENT_PREFIX);
 }

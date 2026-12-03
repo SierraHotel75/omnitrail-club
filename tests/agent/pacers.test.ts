@@ -130,9 +130,9 @@ async function ask(planId: string) {
 }
 
 describe('ask_pacers approval', () => {
-  it('names the station, the day and the number of available pacers', () => {
+  it('names the station, the day and the number of available pacers', async () => {
     process.env.CLUB_PACERS = 'Alice:111,Bruno:222,Chloe:333';
-    savePlan(plan('plan-approval'));
+    await savePlan(plan('plan-approval'));
 
     const prompt = approvalPrompt({ planId: 'plan-approval' });
 
@@ -144,7 +144,7 @@ describe('ask_pacers approval', () => {
 describe('ask_pacers tool', () => {
   it('sends one message per pacer with an id, then stays idempotent', async () => {
     process.env.CLUB_PACERS = 'Alice:111,Bruno:222,Chloe:333';
-    savePlan(plan('plan-send'));
+    await savePlan(plan('plan-send'));
     const sender = vi.fn();
     setSenderForTests(sender);
 
@@ -169,7 +169,7 @@ describe('ask_pacers tool', () => {
 
   it('reports maybe pacers and pacers without an id to the organizer', async () => {
     process.env.CLUB_PACERS = 'Alice:111';
-    savePlan(plan('plan-report'));
+    await savePlan(plan('plan-report'));
     setSenderForTests(vi.fn());
 
     const output = await ask('plan-report');
@@ -187,7 +187,7 @@ describe('pacer replies over Telegram', () => {
   it('records OUI and notifies a different organizer chat', async () => {
     process.env.CLUB_PACERS = 'Alice:111';
     process.env.TELEGRAM_ORGANIZERS = '999';
-    savePlan(plan('plan-reply'));
+    await savePlan(plan('plan-reply'));
     setSenderForTests(vi.fn());
     await ask('plan-reply');
 
@@ -205,7 +205,7 @@ describe('pacer replies over Telegram', () => {
   it('denies an unrelated message from a pacer', async () => {
     process.env.CLUB_PACERS = 'Alice:111';
     process.env.TELEGRAM_ORGANIZERS = '999';
-    savePlan(plan('plan-unrelated'));
+    await savePlan(plan('plan-unrelated'));
     setSenderForTests(vi.fn());
     await ask('plan-unrelated');
 
@@ -219,7 +219,7 @@ describe('pacer replies over Telegram', () => {
   it('records OUI from an organizer who is also a pacer, and still runs other turns', async () => {
     process.env.CLUB_PACERS = 'Alice:111';
     process.env.TELEGRAM_ORGANIZERS = '111';
-    savePlan(plan('plan-demo'));
+    await savePlan(plan('plan-demo'));
     setSenderForTests(vi.fn());
     await ask('plan-demo');
 
@@ -239,7 +239,7 @@ describe('pacer replies over Telegram', () => {
 describe('pacer_status tool', () => {
   it('shows each pacer answer to the organizer', async () => {
     process.env.CLUB_PACERS = 'Alice:111';
-    savePlan(plan('plan-status'));
+    await savePlan(plan('plan-status'));
     setSenderForTests(vi.fn());
     await ask('plan-status');
     await recordPacerReply('111', 'Non');

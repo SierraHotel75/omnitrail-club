@@ -5,6 +5,7 @@ import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
 import { fetchStationDisruptions } from './prim';
+import { readStoreDocument, TRANSIT_INDEX_BLOB_PATH } from './store';
 import type { WeatherDeps } from './weather';
 import {
   checkJourney,
@@ -49,7 +50,9 @@ function requireEnv(name: string, message: string): string {
 let cachedIndex: { path: string; index: TransitIndex } | null = null;
 
 // Load the generated GTFS index once; a missing file fails the tool at call time.
-function loadTransitIndex(): TransitIndex {
+// Serverless deployments have no data/ directory: the git-ignored index is
+// uploaded to Blob by scripts/upload-transit-index.ts and read once per process.
+async function loadTransitIndex(): Promise<TransitIndex> {
   const path = resolve(process.env.TRANSIT_INDEX_PATH || 'data/transit-index.json');
   if (cachedIndex?.path === path) return cachedIndex.index;
 
@@ -58,6 +61,19 @@ function loadTransitIndex(): TransitIndex {
     cachedIndex = { path, index };
     return index;
   } catch {
+    if (process.env.BLOB_READ_WRITE_TOKEN) {
+      try {
+        const body = await readStoreDocument(TRANSIT_INDEX_BLOB_PATH);
+        if (body) {
+          const index = JSON.parse(body) as TransitIndex;
+          cachedIndex = { path, index };
+          return index;
+        }
+      } catch (error) {
+        console.warn('Transit index unavailable from Blob:', error);
+      }
+    }
+
     throw new ClubError(
       'TRANSIT_INDEX_MISSING',
       "Les horaires de train ne sont pas disponibles : générez data/transit-index.json avec scripts/build-transit-index.ts.",
@@ -93,9 +109,9 @@ function shiftLocalTime(value: string, minutes: number): string {
 
 export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): TransitDeps {
   return {
-    findStations: async (query) => findStations(query, loadTransitIndex()),
+    findStations: async (query) => findStations(query, await loadTransitIndex()),
     checkJourney: async ({ stationId, arriveBy }) => {
-      const check = checkJourney({ toId: stationId, arriveBy, index: loadTransitIndex() });
+      const check = checkJourney({ toId: stationId, arriveBy, index: await loadTransitIndex() });
       const apiKey = process.env.PRIM_API_KEY;
       if (!apiKey) return check;
 
@@ -120,7 +136,7 @@ export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): Tra
       }
     },
     returnTrains: async ({ fromId, after, limit }) =>
-      returnTrains({ fromId, after, limit, index: loadTransitIndex() }),
+      returnTrains({ fromId, after, limit, index: await loadTransitIndex() }),
   };
 }
 

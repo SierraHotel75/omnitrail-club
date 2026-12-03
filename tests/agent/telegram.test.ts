@@ -170,7 +170,7 @@ describe('telegram delivery', () => {
     process.env.TELEGRAM_SUBSCRIBERS = '111, 222';
     const sender = vi.fn();
     setSenderForTests(sender);
-    savePlan(plan());
+    await savePlan(plan());
 
     const output = await finalOutput(
       await publishOutingTool.execute({ planId: 'plan-telegram' }, {} as never),

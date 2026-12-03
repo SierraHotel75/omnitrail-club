@@ -1,29 +1,29 @@
 import type { ToolContext } from 'eve/tools';
 import { sendTo } from './channel';
 import type { OutingPlan } from './planner';
-import { getPlan } from './store';
+import {
+  clearSentMarkersForTests,
+  getPlan,
+  markSent as storeMarkSent,
+  wasSent as storeWasSent,
+} from './store';
 import { getSubscribers } from './subscribers';
 import { ClubError } from './types';
 
 export type PublishTool = 'publish_outing' | 'send_alert';
 
-// shortcut: in-memory, lost on cold start; move to the plan store in the refining loop (case 04)
-const sent = new Set<string>();
-
-function key(planId: string, tool: PublishTool): string {
-  return `${tool}:${planId}`;
+// Sent markers live in the store so a retry after a cold start still knows the
+// outing went out.
+export async function wasSent(planId: string, tool: PublishTool): Promise<boolean> {
+  return storeWasSent(planId, tool);
 }
 
-export function wasSent(planId: string, tool: PublishTool): boolean {
-  return sent.has(key(planId, tool));
+export async function markSent(planId: string, tool: PublishTool): Promise<void> {
+  await storeMarkSent(planId, tool);
 }
 
-export function markSent(planId: string, tool: PublishTool): void {
-  sent.add(key(planId, tool));
-}
-
-export function requirePlan(planId: string): OutingPlan {
-  const plan = getPlan(planId);
+export async function requirePlan(planId: string): Promise<OutingPlan> {
+  const plan = await getPlan(planId);
   if (!plan) {
     throw new ClubError('PLAN_NOT_FOUND', `Aucune sortie trouvée pour l'identifiant ${planId}.`);
   }
@@ -77,6 +77,6 @@ export async function sendToSubscribers(ctx: ToolContext, text: string): Promise
 }
 
 export function resetPublishStateForTests(): void {
-  sent.clear();
+  clearSentMarkersForTests();
   testSender = null;
 }
