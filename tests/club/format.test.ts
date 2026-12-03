@@ -141,6 +141,7 @@ describe('formatTransitAlert', () => {
       departure: '2026-12-13T06:30',
       arrival: '2026-12-13T07:35',
       disruptions: [],
+      boardings: [],
     });
 
     expect(message).toContain('✅');
@@ -156,6 +157,7 @@ describe('formatTransitAlert', () => {
       departure: '2026-12-13T06:30',
       arrival: '2026-12-13T07:35',
       disruptions: ['Travaux entre Paris et Creil.'],
+      boardings: [],
     });
 
     expect(message).toContain('⚠️');
@@ -166,6 +168,7 @@ describe('formatTransitAlert', () => {
     const message = formatTransitAlert(target, {
       status: 'no_journey',
       disruptions: [],
+      boardings: [],
     });
 
     expect(message).toContain('❌');

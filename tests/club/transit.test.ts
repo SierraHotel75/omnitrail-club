@@ -3,7 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { realTransitDeps } from '../../lib/club/deps';
 import { buildTransitIndex } from '../../lib/club/gtfs-index';
-import { checkJourney, findStations, type TransitIndex } from '../../lib/club/transit';
+import {
+  checkJourney,
+  findStations,
+  returnTrains,
+  type TransitIndex,
+} from '../../lib/club/transit';
 import { ClubError } from '../../lib/club/types';
 
 const gtfsDir = fileURLToPath(new URL('../fixtures/gtfs-mini', import.meta.url));
@@ -60,6 +65,35 @@ describe('checkJourney', () => {
 
     expect(check.status).toBe('no_journey');
     expect(check.disruptions).toEqual([]);
+    expect(check.boardings).toEqual([]);
+  });
+
+  it('lists the origin then the intermediate stops before the destination', () => {
+    const check = checkJourney({
+      toId: 'IDFM:71418',
+      arriveBy: '2026-12-13T11:30',
+      index,
+    });
+
+    expect(check.status).toBe('ok');
+    expect(check.departure).toBe('2026-12-13T10:00');
+    expect(check.arrival).toBe('2026-12-13T11:20');
+    expect(check.boardings).toEqual([
+      { stationName: 'Paris Gare du Nord', departure: '10:00' },
+      { stationName: 'Gare A', departure: '10:20' },
+      { stationName: 'Gare C', departure: '10:40' },
+      { stationName: 'Gare D', departure: '11:00' },
+    ]);
+  });
+
+  it('lists only the origin when the destination is the next stop', () => {
+    const check = checkJourney({
+      toId: 'IDFM:71411',
+      arriveBy: '2026-12-13T09:30',
+      index,
+    });
+
+    expect(check.boardings).toEqual([{ stationName: 'Paris Gare du Nord', departure: '09:00' }]);
   });
 
   it('reports disrupted when there are fewer than half the usual trains', () => {
@@ -88,6 +122,75 @@ describe('checkJourney', () => {
     expect(error).toBeInstanceOf(ClubError);
     expect((error as ClubError).code).toBe('TRANSIT_WINDOW');
     expect((error as ClubError).message).toContain('pas encore publiés');
+  });
+});
+
+describe('returnTrains', () => {
+  it('returns the next direct trains after the requested time', () => {
+    const trains = returnTrains({
+      fromId: 'IDFM:71411',
+      after: '2026-12-14T15:05',
+      index,
+    });
+
+    expect(trains).toEqual([
+      { departure: '2026-12-14T15:40', arrival: '2026-12-14T16:15' },
+      { departure: '2026-12-14T16:20', arrival: '2026-12-14T16:55' },
+      { departure: '2026-12-14T17:00', arrival: '2026-12-14T17:35' },
+    ]);
+  });
+
+  it('only keeps trains whose service is active on that date', () => {
+    // 2026-12-14 is a Monday: the S_SUNDAY 15:20 train must not run.
+    const monday = returnTrains({
+      fromId: 'IDFM:71411',
+      after: '2026-12-14T15:05',
+      index,
+      limit: 10,
+    });
+    expect(monday.map((train) => train.departure)).not.toContain('2026-12-14T15:20');
+
+    const sunday = returnTrains({
+      fromId: 'IDFM:71411',
+      after: '2026-12-13T15:05',
+      index,
+      limit: 10,
+    });
+    expect(sunday.map((train) => train.departure)).toContain('2026-12-13T15:20');
+  });
+
+  it('honours the limit', () => {
+    const trains = returnTrains({
+      fromId: 'IDFM:71411',
+      after: '2026-12-14T15:05',
+      index,
+      limit: 2,
+    });
+
+    expect(trains.map((train) => train.departure)).toEqual([
+      '2026-12-14T15:40',
+      '2026-12-14T16:20',
+    ]);
+  });
+
+  it('returns nothing from a station with no direct train back', () => {
+    expect(
+      returnTrains({ fromId: 'IDFM:71418', after: '2026-12-14T15:05', index }),
+    ).toEqual([]);
+  });
+
+  it('throws TRANSIT_WINDOW outside the published dates', () => {
+    const error = (() => {
+      try {
+        returnTrains({ fromId: 'IDFM:71411', after: '2027-01-10T15:05', index });
+        return undefined;
+      } catch (caught) {
+        return caught;
+      }
+    })();
+
+    expect(error).toBeInstanceOf(ClubError);
+    expect((error as ClubError).code).toBe('TRANSIT_WINDOW');
   });
 });
 

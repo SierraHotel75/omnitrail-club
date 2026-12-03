@@ -71,6 +71,7 @@ const journey: JourneyCheck = {
   departure: '2026-12-05T06:30',
   arrival: '2026-12-05T07:10',
   disruptions: ['Travaux entre Paris et Creil'],
+  boardings: [],
 };
 
 function makeDeps(): ClubDeps {

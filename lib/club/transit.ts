@@ -2,11 +2,16 @@ import { ClubError } from './types';
 
 export type StationCandidate = { id: string; name: string; lat: number; lon: number };
 
+export type Boarding = { stationName: string; departure: string };
+export type ReturnTrain = { departure: string; arrival: string };
+
 export type JourneyCheck = {
   status: 'ok' | 'disrupted' | 'no_journey';
   departure?: string;
   arrival?: string;
   disruptions: string[];
+  // Stops of the chosen train before the destination, origin first.
+  boardings: Boarding[];
 };
 
 export type TransitIndex = {
@@ -16,8 +21,12 @@ export type TransitIndex = {
   stations: StationCandidate[];
   // serviceId -> active dates (YYYYMMDD)
   services: Record<string, string[]>;
-  // destination stationId -> [serviceId, departure from origin, arrival] as HH:MM
-  arrivals: Record<string, [string, string, string][]>;
+  // destination stationId -> [serviceId, departure from origin, arrival, trip key]
+  arrivals: Record<string, [string, string, string, string][]>;
+  // trip key -> [stopAreaId, departure] from the origin onward
+  trips: Record<string, [string, string][]>;
+  // stationId -> [serviceId, departure from station, arrival at an origin]
+  departures: Record<string, [string, string, string][]>;
 };
 
 const WINDOW_MINUTES = 3 * 60;
@@ -67,12 +76,50 @@ function isActive(index: TransitIndex, serviceId: string, dateKey: string): bool
   return index.services[serviceId]?.includes(dateKey) ?? false;
 }
 
-type Train = { departure: string; arrival: string };
+const LOCAL_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
+
+function parseLocalDateTime(value: string): {
+  dateKey: string;
+  iso: string;
+  minutes: number;
+} {
+  const match = LOCAL_DATE_TIME.exec(value);
+  if (!match) {
+    throw new ClubError('DATE_INVALID', "La date fournie n'est pas au format attendu.");
+  }
+  return {
+    dateKey: `${match[1]}${match[2]}${match[3]}`,
+    iso: `${match[1]}-${match[2]}-${match[3]}`,
+    minutes: Number(match[4]) * 60 + Number(match[5]),
+  };
+}
+
+function assertInWindow(index: TransitIndex, dateKey: string): void {
+  if (dateKey < index.dateRange.from || dateKey > index.dateRange.to) {
+    throw new ClubError(
+      'TRANSIT_WINDOW',
+      "Les horaires ne sont pas encore publiés pour cette date.",
+    );
+  }
+}
+
+function boardingsOf(index: TransitIndex, tripKey: string, toId: string): Boarding[] {
+  const stops = index.trips?.[tripKey] ?? [];
+  const destination = stops.findIndex(([area]) => area === toId);
+  if (destination < 0) return [];
+
+  const names = new Map(index.stations.map((station) => [station.id, station.name]));
+  return stops
+    .slice(0, destination)
+    .map(([area, departure]) => ({ stationName: names.get(area) ?? area, departure }));
+}
+
+type Train = { departure: string; arrival: string; tripKey: string };
 
 // Count trains arriving in [start, end] (minutes of day) on a given date.
 function countTrains(
   index: TransitIndex,
-  entries: [string, string, string][],
+  entries: [string, string, string, string][],
   dateKey: string,
   start: number,
   end: number,
@@ -93,39 +140,28 @@ export function checkJourney(opts: {
   index: TransitIndex;
 }): JourneyCheck {
   const { toId, arriveBy, index } = opts;
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(arriveBy);
-  if (!match) {
-    throw new ClubError('DATE_INVALID', "La date fournie n'est pas au format attendu.");
-  }
+  const { dateKey, iso, minutes: arriveMinutes } = parseLocalDateTime(arriveBy);
+  assertInWindow(index, dateKey);
 
-  const dateKey = `${match[1]}${match[2]}${match[3]}`;
-  if (dateKey < index.dateRange.from || dateKey > index.dateRange.to) {
-    throw new ClubError(
-      'TRANSIT_WINDOW',
-      "Les horaires ne sont pas encore publiés pour cette date.",
-    );
-  }
-
-  const arriveMinutes = Number(match[4]) * 60 + Number(match[5]);
   const windowStart = Math.max(0, arriveMinutes - WINDOW_MINUTES);
 
   const trains: Train[] = [];
-  for (const [serviceId, departure, arrival] of index.arrivals[toId] ?? []) {
+  for (const [serviceId, departure, arrival, tripKey] of index.arrivals[toId] ?? []) {
     if (!isActive(index, serviceId, dateKey)) continue;
     if (minutesOfDay(arrival) > arriveMinutes) continue;
-    trains.push({ departure, arrival });
+    trains.push({ departure, arrival, tripKey });
   }
 
-  if (trains.length === 0) return { status: 'no_journey', disruptions: [] };
+  if (trains.length === 0) return { status: 'no_journey', disruptions: [], boardings: [] };
 
   const best = trains.reduce((latest, train) =>
     train.arrival > latest.arrival ? train : latest,
   );
-  const iso = `${match[1]}-${match[2]}-${match[3]}`;
   const times = {
     departure: `${iso}T${best.departure}`,
     arrival: `${iso}T${best.arrival}`,
   };
+  const boardings = boardingsOf(index, best.tripKey, toId);
 
   const entries = index.arrivals[toId] ?? [];
   const dateCount = countTrains(index, entries, dateKey, windowStart, arriveMinutes);
@@ -141,8 +177,31 @@ export function checkJourney(opts: {
     const message =
       `Travaux probables : ${dateCount} train(s) au lieu de ${baseline} habituellement ` +
       `entre ${formatHour(windowStart)} et ${formatHour(arriveMinutes)}.`;
-    return { status: 'disrupted', ...times, disruptions: [message] };
+    return { status: 'disrupted', ...times, disruptions: [message], boardings };
   }
 
-  return { status: 'ok', ...times, disruptions: [] };
+  return { status: 'ok', ...times, disruptions: [], boardings };
+}
+
+// Next direct trains from a station back to an origin, after a local time.
+export function returnTrains(opts: {
+  fromId: string;
+  after: string;
+  index: TransitIndex;
+  limit?: number;
+}): ReturnTrain[] {
+  const { fromId, after, index, limit = 3 } = opts;
+  const { dateKey, iso, minutes: afterMinutes } = parseLocalDateTime(after);
+  assertInWindow(index, dateKey);
+
+  return (index.departures?.[fromId] ?? [])
+    .filter(
+      ([serviceId, departure]) =>
+        isActive(index, serviceId, dateKey) && minutesOfDay(departure) >= afterMinutes,
+    )
+    .slice(0, limit)
+    .map(([, departure, arrival]) => ({
+      departure: `${iso}T${departure}`,
+      arrival: `${iso}T${arrival}`,
+    }));
 }

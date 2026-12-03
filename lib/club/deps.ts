@@ -5,10 +5,13 @@ import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
 import { fetchStationDisruptions } from './prim';
-import type { WeatherDeps } from './weather';import {
+import type { WeatherDeps } from './weather';
+import {
   checkJourney,
   findStations,
+  returnTrains,
   type JourneyCheck,
+  type ReturnTrain,
   type StationCandidate,
   type TransitIndex,
 } from './transit';
@@ -17,6 +20,11 @@ import { ClubError } from './types';
 export type TransitDeps = {
   findStations: (query: string) => Promise<StationCandidate[]>;
   checkJourney: (input: { stationId: string; arriveBy: string }) => Promise<JourneyCheck>;
+  returnTrains?: (input: {
+    fromId: string;
+    after: string;
+    limit?: number;
+  }) => Promise<ReturnTrain[]>;
 };
 
 export type ClubDeps = {
@@ -106,6 +114,8 @@ export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): Tra
         return check;
       }
     },
+    returnTrains: async ({ fromId, after, limit }) =>
+      returnTrains({ fromId, after, limit, index: loadTransitIndex() }),
   };
 }
 

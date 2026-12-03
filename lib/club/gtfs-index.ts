@@ -247,7 +247,11 @@ export async function buildTransitIndex(
   }
 
   const servedAreas = new Set<string>();
-  const arrivals: Record<string, [string, string, string][]> = {};
+  const arrivals: Record<string, [string, string, string, string][]> = {};
+  const trips: Record<string, [string, string][]> = {};
+  const departures: Record<string, [string, string, string][]> = {};
+  // Short trip keys keep the 4th arrivals field cheap in the JSON index.
+  let tripKeyCounter = 0;
 
   for (const [tripId, rawStops] of stopTimesByTrip) {
     const serviceId = tripService.get(tripId);
@@ -267,6 +271,9 @@ export async function buildTransitIndex(
 
     for (const stop of stops) servedAreas.add(stop.area);
 
+    const firstOrigin = stops.findIndex((stop) => originIds.has(stop.area));
+    let tripKey: string | null = null;
+
     for (let i = 0; i < stops.length; i += 1) {
       if (!originIds.has(stops[i].area)) continue;
       const departure = toHoursMinutes(stops[i].departure || stops[i].arrival);
@@ -277,7 +284,33 @@ export async function buildTransitIndex(
         if (!stationById.has(destination)) continue;
         const arrival = toHoursMinutes(stops[j].arrival || stops[j].departure);
         if (!arrival) continue;
-        (arrivals[destination] ??= []).push([serviceId, departure, arrival]);
+        tripKey ??= (tripKeyCounter++).toString(36);
+        (arrivals[destination] ??= []).push([serviceId, departure, arrival, tripKey]);
+      }
+    }
+
+    // Boarding sequence of the chosen train, from the origin onward.
+    if (tripKey !== null && firstOrigin >= 0) {
+      trips[tripKey] = stops
+        .slice(firstOrigin)
+        .map((stop): [string, string] | null => {
+          const time = toHoursMinutes(stop.departure || stop.arrival);
+          return time ? [stop.area, time] : null;
+        })
+        .filter((stop): stop is [string, string] => stop !== null);
+    }
+
+    // Direct trains back to an origin, indexed from their departure station.
+    for (let i = 0; i < stops.length; i += 1) {
+      if (originIds.has(stops[i].area) || !stationById.has(stops[i].area)) continue;
+      const departure = toHoursMinutes(stops[i].departure || stops[i].arrival);
+      if (!departure) continue;
+
+      for (let j = i + 1; j < stops.length; j += 1) {
+        if (!originIds.has(stops[j].area)) continue;
+        const arrival = toHoursMinutes(stops[j].arrival || stops[j].departure);
+        if (!arrival) continue;
+        (departures[stops[i].area] ??= []).push([serviceId, departure, arrival]);
       }
     }
 
@@ -288,12 +321,25 @@ export async function buildTransitIndex(
     const seen = new Set<string>();
     arrivals[stationId] = arrivals[stationId]
       .filter((entry) => {
-        const key = entry.join('|');
+        // Keep the existing deduplication: same service, departure and arrival.
+        const key = entry.slice(0, 3).join('|');
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       })
       .sort((a, b) => a[2].localeCompare(b[2]) || a[1].localeCompare(b[1]));
+  }
+
+  for (const stationId of Object.keys(departures)) {
+    const seen = new Set<string>();
+    departures[stationId] = departures[stationId]
+      .filter((entry) => {
+        const key = entry.join('|');
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .sort((a, b) => a[1].localeCompare(b[1]) || a[2].localeCompare(b[2]));
   }
 
   const stations = stopAreas.filter(
@@ -308,5 +354,7 @@ export async function buildTransitIndex(
     stations,
     services,
     arrivals,
+    trips,
+    departures,
   };
 }

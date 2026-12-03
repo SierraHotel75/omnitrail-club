@@ -200,6 +200,7 @@ describe('realTransitDeps with PRIM', () => {
       departure: '2026-12-13T09:00',
       arrival: '2026-12-13T09:25',
       disruptions: [],
+      boardings: [{ stationName: 'Paris Gare du Nord', departure: '09:00' }],
     });
     expect(warn).toHaveBeenCalled();
   });

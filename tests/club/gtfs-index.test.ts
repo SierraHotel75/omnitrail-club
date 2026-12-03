@@ -25,11 +25,44 @@ describe('buildTransitIndex', () => {
 
   it('maps child stops to their parent stop area and only records later stops', () => {
     expect(index.arrivals['IDFM:71411']?.length).toBeGreaterThan(0);
-    expect(index.arrivals['IDFM:71411'][0]).toEqual(['S_DAILY', '07:45', '08:20']);
+    expect(index.arrivals['IDFM:71411'][0].slice(0, 3)).toEqual(['S_DAILY', '07:45', '08:20']);
     expect(index.arrivals['IDFM:mono:2']).toBeUndefined();
     // Le Bourget is only served before the origin on T_REVERSE.
     expect(index.stations.map((station) => station.id)).toContain('IDFM:71419');
     expect(index.arrivals['IDFM:71419']).toBeUndefined();
+  });
+
+  it('stores the stops of each origin trip from the origin onward', () => {
+    const tripKey = index.arrivals['IDFM:71411'][0][3];
+
+    expect(index.trips[tripKey]).toEqual([
+      ['IDFM:71410', '07:45'],
+      ['IDFM:71411', '08:20'],
+    ]);
+    const spare = index.arrivals['IDFM:71418'][0][3];
+    expect(index.trips[spare]).toEqual([
+      ['IDFM:71410', '10:00'],
+      ['IDFM:71414', '10:20'],
+      ['IDFM:71416', '10:40'],
+      ['IDFM:71417', '11:00'],
+      ['IDFM:71418', '11:20'],
+    ]);
+    // A trip that only reaches the origin has no boarding sequence.
+    expect(Object.values(index.trips).every((stops) => stops.length > 1)).toBe(true);
+  });
+
+  it('indexes direct return trains from a station to an origin', () => {
+    expect(index.departures['IDFM:71411']).toEqual([
+      ['S_DAILY', '15:00', '15:35'],
+      ['S_SUNDAY', '15:20', '15:55'],
+      ['S_DAILY', '15:40', '16:15'],
+      ['S_DAILY', '16:20', '16:55'],
+      ['S_DAILY', '17:00', '17:35'],
+    ]);
+    // Le Bourget is served before the origin on T_REVERSE.
+    expect(index.departures['IDFM:71419']).toEqual([['S_DAILY', '06:00', '06:30']]);
+    // No return train from an origin to itself.
+    expect(index.departures['IDFM:71410']).toBeUndefined();
   });
 
   it('keeps only stop areas served by rail, metro or tram routes', () => {
