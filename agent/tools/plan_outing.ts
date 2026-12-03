@@ -2,6 +2,7 @@ import { defineTool } from 'eve/tools';
 import { z } from 'zod';
 import { getDeps } from '../../lib/club/deps';
 import { formatOutingPlan } from '../../lib/club/format';
+import { outingUrl } from '../../lib/club/page';
 import { planOuting } from '../../lib/club/planner';
 import { savePlan } from '../../lib/club/store';
 
@@ -51,7 +52,8 @@ export default defineTool({
       getDeps().planner,
     );
     await savePlan(plan);
-    return { plan, message: formatOutingPlan(plan) };
+    const url = outingUrl(plan.id);
+    return { plan, message: formatOutingPlan(plan, url), url };
   },
   toModelOutput(output) {
     const loops = output.plan.loops
@@ -70,7 +72,10 @@ export default defineTool({
       .join('\n');
     return {
       type: 'text',
-      value: `planId: ${output.plan.id}\n${loops}\n${groups}\n\n${output.message}`,
+      value:
+        `planId: ${output.plan.id}\n` +
+        (output.url ? `page: ${output.url}\n` : '') +
+        `${loops}\n${groups}\n\n${output.message}`,
     };
   },
 });

@@ -120,6 +120,13 @@ describe('formatOutingPlan', () => {
     expect(message).toContain(note);
   });
 
+  it('adds the public page link only when a URL is provided', () => {
+    const message = formatOutingPlan(plan(), 'https://club.example/eve/v1/sortie/abc-123');
+
+    expect(message).toContain('Page de la sortie : https://club.example/eve/v1/sortie/abc-123');
+    expect(formatOutingPlan(plan())).not.toContain('Page de la sortie');
+  });
+
   it('stays under the 4096-char WhatsApp limit with 4 groups and 30 water points', () => {
     const waterPoints = Array.from({ length: 30 }, (_, index) => ({
       name: `Fontaine numéro ${index + 1}`,

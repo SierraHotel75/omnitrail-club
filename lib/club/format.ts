@@ -51,25 +51,25 @@ export function formatTime(date: string): string {
 }
 
 // "12:00" -> "12 h 00" (finish times are already Europe/Paris wall clock).
-function formatFinishTime(value: string): string {
+export function formatFinishTime(value: string): string {
   const match = /^(\d{2}):(\d{2})$/.exec(value);
   if (!match) return value;
   return `${Number(match[1])} h ${match[2]}`;
 }
 
 // 10.2 -> "10,2" (French decimal comma).
-function decimal(value: number, digits = 1): string {
+export function decimal(value: number, digits = 1): string {
   return value.toFixed(digits).replace('.', ',');
 }
 
 // 1000 -> "1 L", 1500 -> "1,5 L", 750 -> "0,75 L".
-function liters(ml: number): string {
+export function liters(ml: number): string {
   const value = Number((ml / 1000).toFixed(2));
   return `${String(value).replace('.', ',')} L`;
 }
 
 // 1.26 h -> "~1 h 16", 0.75 h -> "~45 min".
-function duration(hours: number): string {
+export function duration(hours: number): string {
   const totalMinutes = Math.round(hours * 60);
   const h = Math.floor(totalMinutes / 60);
   const m = totalMinutes % 60;
@@ -123,10 +123,12 @@ function clampToWhatsApp(message: string): string {
     : `${message.slice(0, MAX_MESSAGE_CHARS - 1)}…`;
 }
 
-// Full outing plan as a WhatsApp message (French, WhatsApp markdown).
-export function formatOutingPlan(plan: OutingPlan): string {
+// Full outing plan as a WhatsApp message (French, WhatsApp markdown). The
+// public page link is optional: without PUBLIC_BASE_URL there is no page.
+export function formatOutingPlan(plan: OutingPlan, pageUrl?: string | null): string {
   const lines = [`*${plan.station.name} — ${formatDay(plan.date)}, ${formatTime(plan.date)}*`];
   if (plan.weatherNote) lines.push(`⚠️ ${plan.weatherNote}`);
+  if (pageUrl) lines.push(`🗺️ Page de la sortie : ${pageUrl}`);
 
   const blocks = [
     ...plan.loops.map((loop) => formatLoop(loop, plan.waterDataUnavailable === true)),

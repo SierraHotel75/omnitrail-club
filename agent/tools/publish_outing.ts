@@ -2,6 +2,7 @@ import { defineTool } from 'eve/tools';
 import { always } from 'eve/tools/approval';
 import { z } from 'zod';
 import { formatOutingPlan } from '../../lib/club/format';
+import { outingUrl } from '../../lib/club/page';
 import {
   formatPlanDate,
   markSent,
@@ -38,7 +39,7 @@ export default defineTool({
       return { status: 'already_sent' as const, planId, recipients: [] };
     }
 
-    const recipients = await sendToSubscribers(ctx, formatOutingPlan(plan));
+    const recipients = await sendToSubscribers(ctx, formatOutingPlan(plan, outingUrl(plan.id)));
     await markSent(planId, 'publish_outing');
     await afterPublish(plan);
     return { status: 'sent' as const, planId, recipients };
