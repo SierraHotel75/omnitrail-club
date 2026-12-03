@@ -21,6 +21,11 @@ describe('findStations', () => {
     expect(stations[0]).toMatchObject({ id: 'IDFM:71411', name: 'Château de Chantilly' });
   });
 
+  it('ignores hyphens and punctuation', () => {
+    // GTFS writes 'Fontainebleau - Avon'; people type 'Fontainebleau-Avon'.
+    expect(findStations('chateau-de-chantilly', index)[0]?.id).toBe('IDFM:71411');
+  });
+
   it('returns the exact name first', () => {
     const stations = findStations('gare de lyon', index);
 
