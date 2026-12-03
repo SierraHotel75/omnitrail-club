@@ -35,7 +35,7 @@ describe('generateRoundTrip', () => {
     await generateRoundTrip({ start: START, lengthKm: 12, seed: 2, apiKey: 'test-key', fetchFn });
 
     expect(captured.current?.url).toBe(
-      'https://api.openrouteservice.org/v2/directions/foot-hiking/geojson',
+      'https://api.heigit.org/openrouteservice/v2/directions/foot-hiking/geojson',
     );
     expect(captured.current?.init.method).toBe('POST');
     expect(new Headers(captured.current?.init.headers).get('Authorization')).toBe('test-key');

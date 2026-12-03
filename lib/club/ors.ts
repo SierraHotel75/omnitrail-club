@@ -1,8 +1,9 @@
 import type { GpxPoint } from '../omnitrail/types';
 import { ClubError, type LatLon } from './types';
 
+// api.openrouteservice.org was retired on 2026-11-24 (HTTP 410); HeiGIT moved ORS here.
 const ORS_ROUND_TRIP_URL =
-  'https://api.openrouteservice.org/v2/directions/foot-hiking/geojson';
+  'https://api.heigit.org/openrouteservice/v2/directions/foot-hiking/geojson';
 
 interface OrsGeoJson {
   features?: { geometry?: { coordinates?: number[][] } }[];
