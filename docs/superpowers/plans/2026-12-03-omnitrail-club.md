@@ -369,3 +369,35 @@ The real file holds members' first names, so it is never committed (`*.xlsx` is 
   - an unrelated pacer message gets the denied reply.
 - [ ] **Step 2:** Implement, then PASS + `npx tsc --noEmit` + `npx eve build`.
 - [ ] **Step 3:** Commit `feat(agent): pacers confirm outings over WhatsApp`.
+
+### Task 14: Telegram channel for the demo (user decision)
+
+WhatsApp needs a Meta Business setup. The demo runs on Telegram (eve native `eve/channels/telegram`, approvals as inline buttons). The WhatsApp channel stays in the repo.
+
+**Files:**
+- Create `agent/channels/telegram.ts`, `lib/club/channel.ts`.
+- Modify `lib/club/publish.ts`, `agent/schedules/outing-checks.ts`, `lib/club/subscribers.ts`, `.env.example`.
+- Test `tests/agent/telegram.test.ts` and the existing agent tests.
+
+**Interfaces:**
+- `telegram.ts`: `telegramChannel({ botUsername: process.env.TELEGRAM_BOT_USERNAME, onMessage })`, with self-managed credentials `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET_TOKEN`. Only private chats are handled.
+  - `/start` from anyone: the bot replies without calling the model: `Salut ! Ton identifiant Telegram est <id>. Transmets-le à l'organisateur du club.` The demo uses this to collect ids.
+  - Organizers (`TELEGRAM_ORGANIZERS`, comma-separated user ids) start a turn.
+  - Anyone else gets `Ce bot est réservé aux organisateurs du club.`, which leaves a hook for Task 11's pacer replies.
+- `channel.ts`:
+  - `activeChannel(): 'telegram' | 'whatsapp'` from `CLUB_CHANNEL`, default `telegram`;
+  - `sendTo(ctx, recipientId, text)` uses `to(telegram, { chatId })` or the existing WhatsApp target.
+- `publish.ts` and `outing-checks.ts` deliver through `channel.ts`. With telegram, subscribers come from `TELEGRAM_SUBSCRIBERS` and the organizer target is the first `TELEGRAM_ORGANIZERS` id.
+- `.env.example` lists the new variable names (no values).
+
+- [ ] **Step 1:** Read `node_modules/eve/docs/channels/telegram/index.mdx` and `reference.mdx` (onMessage ctx, replying, proactive `to`).
+- [ ] **Step 2: Failing tests:**
+  - `/start` replies with the id, without a model turn;
+  - an organizer message starts a turn;
+  - a stranger gets the denied reply;
+  - `publish_outing` with `CLUB_CHANNEL=telegram` sends 1 message per `TELEGRAM_SUBSCRIBERS` id (via `setSenderForTests`);
+  - the schedule `run` targets the organizer chatId.
+- [ ] **Step 3:** Implement, then PASS + `npx tsc --noEmit` + `npx eve build`.
+- [ ] **Step 4:** Commit `feat(agent): Telegram channel for organizers and members`.
+
+Task 11 then targets the active channel: Telegram chat ids instead of phone numbers in `CLUB_PACERS` (`Prénom:<id>`), and pacer replies are handled in the active channel's inbound hook.
