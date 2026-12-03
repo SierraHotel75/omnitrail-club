@@ -401,3 +401,5 @@ WhatsApp needs a Meta Business setup. The demo runs on Telegram (eve native `eve
 - [ ] **Step 4:** Commit `feat(agent): Telegram channel for organizers and members`.
 
 Task 11 then targets the active channel: Telegram chat ids instead of phone numbers in `CLUB_PACERS` (`Prénom:<id>`), and pacer replies are handled in the active channel's inbound hook.
+
+**Task 11 demo note (user decision):** the demo has one Telegram account, which acts as organizer and pacer at once (`CLUB_PACERS=Lucien:<organizer id>`). The pacer-reply hook runs **before** the organizer check: a sender with a pending pacer request whose text matches OUI/NON is recorded, even when that sender is an organizer. Other organizer messages still start a model turn. Add a test for it. Pacers found in the sheet but missing from `CLUB_PACERS` are listed to the organizer as `<prénom> : pas de Telegram, à contacter à la main`.
