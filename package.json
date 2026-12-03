@@ -9,6 +9,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "eval": "eve eval",
     "dev": "eve dev",
     "build": "eve build"
   },
