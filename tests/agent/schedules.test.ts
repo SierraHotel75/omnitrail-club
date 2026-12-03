@@ -10,7 +10,8 @@ import outingChecks, {
   checkInstruction,
   type OutingCheckPayload,
 } from '../../agent/schedules/outing-checks';
-import type { GroupPlan, OutingPlan } from '../../lib/club/planner';
+import { LOOP_OF } from '../../lib/club/pace';
+import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import type { GroupId } from '../../lib/club/types';
 
 const ENV_KEYS = [
@@ -40,15 +41,25 @@ afterEach(() => {
   }
 });
 
-function group(id: GroupId, estimatedTimeHours: number): GroupPlan {
+function loop(): LoopPlan {
   return {
-    group: id,
+    loop: 'main',
     targetKm: 10,
     actualKm: 10.2,
     elevationGainM: 120,
-    estimatedTimeHours,
     waterPoints: [],
     longestDryKm: 4.2,
+    gpx: '<gpx />',
+    seed: 2,
+  };
+}
+
+function group(id: GroupId, durationHours: number): GroupPace {
+  return {
+    group: id,
+    loop: LOOP_OF[id],
+    durationHours,
+    finishTime: '10:16',
     supplies: {
       waterTotalMl: 1000,
       waterCarryMl: 500,
@@ -56,8 +67,6 @@ function group(id: GroupId, estimatedTimeHours: number): GroupPlan {
       gels: 4,
       ratePerHourMl: 500,
     },
-    gpx: '<gpx />',
-    seed: 2,
   };
 }
 
@@ -73,6 +82,7 @@ function plan(): OutingPlan {
     date: '2026-12-13T09:00',
     maxTempC: 18,
     weatherNote: null,
+    loops: [loop()],
     groups: [group('easy', 1), group('fast', 2.5)],
   };
 }

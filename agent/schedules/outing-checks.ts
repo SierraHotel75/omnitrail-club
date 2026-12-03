@@ -90,7 +90,7 @@ export async function afterPublish(
 
   const client = writer ?? (await schedules(outingChecks));
   const slowestHours = plan.groups.reduce(
-    (slowest, group) => Math.max(slowest, group.estimatedTimeHours),
+    (slowest, group) => Math.max(slowest, group.durationHours),
     0,
   );
   const checks = checkTimes(plan.date, slowestHours, new Date());

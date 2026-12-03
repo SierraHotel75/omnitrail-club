@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { formatOutingPlan, formatTransitAlert } from '../../lib/club/format';
-import type { GroupPlan, OutingPlan } from '../../lib/club/planner';
-import type { GroupId } from '../../lib/club/types';
+import { LOOP_OF } from '../../lib/club/pace';
+import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
+import type { GroupId, LoopId } from '../../lib/club/types';
 
 const station = {
   id: 'stop_area:SNCF:87686006',
@@ -10,21 +11,29 @@ const station = {
   lon: 2.374437,
 };
 
-function group(
-  id: GroupId,
-  overrides: Partial<GroupPlan> = {},
-): GroupPlan {
+function loop(id: LoopId, overrides: Partial<LoopPlan> = {}): LoopPlan {
   return {
-    group: id,
+    loop: id,
     targetKm: 10,
     actualKm: 10.2,
     elevationGainM: 120,
-    estimatedTimeHours: 1.26,
     waterPoints: [
       { name: 'Fontaine X', kmFromStart: 3.4 },
       { name: 'Fontaine Y', kmFromStart: 7.1 },
     ],
     longestDryKm: 4.2,
+    gpx: '<gpx />',
+    seed: 2,
+    ...overrides,
+  };
+}
+
+function group(id: GroupId, overrides: Partial<GroupPace> = {}): GroupPace {
+  return {
+    group: id,
+    loop: LOOP_OF[id],
+    durationHours: 1.26,
+    finishTime: '10:16',
     supplies: {
       waterTotalMl: 1000,
       waterCarryMl: 500,
@@ -32,8 +41,6 @@ function group(
       gels: 4,
       ratePerHourMl: 500,
     },
-    gpx: '<gpx />',
-    seed: 2,
     ...overrides,
   };
 }
@@ -45,6 +52,7 @@ function plan(overrides: Partial<OutingPlan> = {}): OutingPlan {
     date: '2026-12-13T09:00',
     maxTempC: 18,
     weatherNote: null,
+    loops: [loop('main')],
     groups: [group('easy')],
     ...overrides,
   };
@@ -58,17 +66,23 @@ describe('formatOutingPlan', () => {
     expect(message).toContain('dimanche 13 décembre, 9 h 00');
   });
 
-  it('formats each group on one bold line with a decimal comma', () => {
+  it('writes one loop block and one line per paced group', () => {
     const message = formatOutingPlan(
-      plan({ groups: [group('easy'), group('intermediate'), group('fast')] }),
+      plan({
+        loops: [loop('discovery'), loop('main')],
+        groups: [group('discovery'), group('easy'), group('intermediate'), group('fast')],
+      }),
     );
 
-    for (const label of ['Easy', 'Intermediate', 'Fast']) {
-      expect(message).toContain(`*${label}`);
+    expect(message).toContain('*Boucle Découverte');
+    expect(message).toContain('*Boucle Principale');
+    for (const label of ['Découverte', 'Easy', 'Intermédiaire', 'Fast']) {
+      expect(message).toContain(`*${label} —`);
     }
     expect(message).toContain('10,2 km');
     expect(message).toContain('D+ 120 m');
     expect(message).toContain('~1 h 16');
+    expect(message).toContain('arrivée 10 h 16');
   });
 
   it('writes water, food and water points in French', () => {
@@ -80,7 +94,7 @@ describe('formatOutingPlan', () => {
   });
 
   it('says no water point was found instead of an empty list', () => {
-    const message = formatOutingPlan(plan({ groups: [group('easy', { waterPoints: [] })] }));
+    const message = formatOutingPlan(plan({ loops: [loop('main', { waterPoints: [] })] }));
 
     expect(message).toContain("🚰 Aucun point d'eau trouvé");
   });
@@ -92,17 +106,22 @@ describe('formatOutingPlan', () => {
     expect(message).toContain(note);
   });
 
-  it('stays under the 4096-char WhatsApp limit with 3 groups and 30 water points', () => {
+  it('stays under the 4096-char WhatsApp limit with 4 groups and 30 water points', () => {
     const waterPoints = Array.from({ length: 30 }, (_, index) => ({
       name: `Fontaine numéro ${index + 1}`,
       kmFromStart: index * 1.3,
     }));
     const message = formatOutingPlan(
       plan({
+        loops: [
+          loop('discovery', { waterPoints }),
+          loop('main', { waterPoints }),
+        ],
         groups: [
-          group('easy', { waterPoints }),
-          group('intermediate', { waterPoints }),
-          group('fast', { waterPoints }),
+          group('discovery', { finishTime: '10:53' }),
+          group('easy'),
+          group('intermediate'),
+          group('fast'),
         ],
       }),
     );

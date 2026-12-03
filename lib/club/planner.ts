@@ -4,21 +4,28 @@ import { analyzeTrack, defaultRunnerProfile } from '../omnitrail/trackAnalyzer';
 import type { AidStation, GpxPoint } from '../omnitrail/types';
 import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
+import { LOOP_OF, groupDurationHours } from './pace';
 import { computeSupplies } from './supplies';
-import { ClubError, type GroupId, type LatLon } from './types';
+import { ClubError, type GroupId, type LatLon, type LoopId } from './types';
 import { isValidLoop, longestDryKm, scoreCandidate, waterPointsAlong } from './water';
 
-export type GroupPlan = {
-  group: GroupId;
+export type LoopPlan = {
+  loop: LoopId;
   targetKm: number;
   actualKm: number;
   elevationGainM: number;
-  estimatedTimeHours: number;
   waterPoints: { name: string; kmFromStart: number }[];
   longestDryKm: number;
-  supplies: ReturnType<typeof computeSupplies>;
   gpx: string;
   seed: number;
+};
+
+export type GroupPace = {
+  group: GroupId;
+  loop: LoopId;
+  durationHours: number;
+  finishTime: string; // Europe/Paris wall clock, "HH:mm"
+  supplies: ReturnType<typeof computeSupplies>;
 };
 
 export type OutingPlan = {
@@ -27,7 +34,8 @@ export type OutingPlan = {
   date: string;
   maxTempC: number | null;
   weatherNote: string | null;
-  groups: GroupPlan[];
+  loops: LoopPlan[];
+  groups: GroupPace[];
 };
 
 export type PlannerDeps = {
@@ -38,12 +46,14 @@ export type PlannerDeps = {
   orsApiKey: string;
 };
 
-const GROUP_ORDER: GroupId[] = ['easy', 'intermediate', 'fast'];
-const GROUP_SPEED_KMH: Record<GroupId, number> = { easy: 8, intermediate: 10, fast: 12 };
-const GROUP_LABEL_FR: Record<GroupId, string> = {
-  easy: 'facile',
-  intermediate: 'intermédiaire',
-  fast: 'rapide',
+const LOOP_ORDER: LoopId[] = ['discovery', 'main'];
+const LOOP_GROUPS: Record<LoopId, GroupId[]> = {
+  discovery: ['discovery'],
+  main: ['easy', 'intermediate', 'fast'],
+};
+const LOOP_LABEL_FR: Record<LoopId, string> = {
+  discovery: 'découverte',
+  main: 'principale',
 };
 const SEEDS = [1, 2, 3];
 const MIN_DISTANCE_KM = 3;
@@ -52,6 +62,7 @@ const WATER_RADIUS_M = 200;
 // 14, not 16: omnitrail fetchWeather silently switches to last-year archive data beyond 14 days.
 export const WEATHER_HORIZON_DAYS = 14;
 const MS_PER_DAY = 24 * 3600 * 1000;
+const MS_PER_MINUTE = 60 * 1000;
 const WEATHER_UNAVAILABLE_NOTE =
   'Prévisions météo indisponibles : température maximale inconnue.';
 
@@ -97,20 +108,26 @@ export function parseLocalStart(date: string): number {
   );
 }
 
-async function planGroup(
-  group: GroupId,
+// "HH:mm" wall clock from a start wall-clock ms plus a duration in hours.
+function finishTime(startMs: number, durationHours: number): string {
+  const finish = new Date(startMs + Math.round(durationHours * 60) * MS_PER_MINUTE);
+  const hours = String(finish.getUTCHours()).padStart(2, '0');
+  const minutes = String(finish.getUTCMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+async function planLoop(
+  loop: LoopId,
   targetKm: number,
   station: { id: string; name: string } & LatLon,
   deps: PlannerDeps,
-  maxTempC: number | null,
-): Promise<GroupPlan> {
+): Promise<LoopPlan> {
   let best:
     | {
         seed: number;
         points: GpxPoint[];
         actualKm: number;
         elevationGainM: number;
-        estimatedTimeHours: number;
         water: { name: string; kmFromStart: number }[];
         dryKm: number;
         score: number;
@@ -128,10 +145,7 @@ async function planGroup(
         seed,
         apiKey: deps.orsApiKey,
       });
-      stats = analyzeTrack(points, {
-        ...defaultRunnerProfile,
-        referenceSpeedKmh: GROUP_SPEED_KMH[group],
-      });
+      stats = analyzeTrack(points, defaultRunnerProfile);
     } catch {
       // Any failure (ClubError, network TypeError) drops the candidate.
       continue;
@@ -160,7 +174,6 @@ async function planGroup(
         points,
         actualKm,
         elevationGainM: stats.totalElevationGain,
-        estimatedTimeHours: stats.estimatedTimeHours,
         water: water.map((point) => ({
           name: point.station.name,
           kmFromStart: point.kmFromStart,
@@ -174,25 +187,18 @@ async function planGroup(
   if (!best) {
     throw new ClubError(
       'NO_ROUTE',
-      `Aucun itinéraire valide n'a pu être généré pour le groupe ${group} (${GROUP_LABEL_FR[group]}).`,
+      `Aucun itinéraire valide n'a pu être généré pour la boucle ${loop} (${LOOP_LABEL_FR[loop]}).`,
     );
   }
 
   return {
-    group,
+    loop,
     targetKm,
     actualKm: best.actualKm,
     elevationGainM: best.elevationGainM,
-    estimatedTimeHours: best.estimatedTimeHours,
     waterPoints: best.water,
     longestDryKm: best.dryKm,
-    supplies: computeSupplies({
-      estimatedTimeHours: best.estimatedTimeHours,
-      totalKm: best.actualKm,
-      dryKm: best.dryKm,
-      maxTempC,
-    }),
-    gpx: exportGpx(best.points, `${station.name} - ${group}`),
+    gpx: exportGpx(best.points, `${station.name} - ${loop}`),
     seed: best.seed,
   };
 }
@@ -201,7 +207,7 @@ export async function planOuting(
   input: {
     station: { id: string; name: string } & LatLon;
     date: string;
-    distancesKm: Partial<Record<GroupId, number>>;
+    loopsKm: Partial<Record<LoopId, number>>;
   },
   deps: PlannerDeps,
 ): Promise<OutingPlan> {
@@ -211,13 +217,13 @@ export async function planOuting(
     throw new ClubError('DATE_PAST', 'La date choisie est déjà passée.');
   }
 
-  const groups = GROUP_ORDER.filter((group) => input.distancesKm[group] !== undefined);
-  for (const group of groups) {
-    const distance = input.distancesKm[group] as number;
+  const loops = LOOP_ORDER.filter((loop) => input.loopsKm[loop] !== undefined);
+  for (const loop of loops) {
+    const distance = input.loopsKm[loop] as number;
     if (distance < MIN_DISTANCE_KM || distance > MAX_DISTANCE_KM) {
       throw new ClubError(
         'DISTANCE_RANGE',
-        `La distance du groupe ${group} doit être comprise entre 3 et 60 km.`,
+        `La distance de la boucle ${LOOP_LABEL_FR[loop]} doit être comprise entre 3 et 60 km.`,
       );
     }
   }
@@ -245,11 +251,32 @@ export async function planOuting(
     }
   }
 
-  const plans: GroupPlan[] = [];
-  for (const group of groups) {
-    plans.push(
-      await planGroup(group, input.distancesKm[group] as number, input.station, deps, maxTempC),
-    );
+  const loopPlans: LoopPlan[] = [];
+  for (const loop of loops) {
+    loopPlans.push(await planLoop(loop, input.loopsKm[loop] as number, input.station, deps));
+  }
+
+  const groups: GroupPace[] = [];
+  for (const loopPlan of loopPlans) {
+    for (const group of LOOP_GROUPS[loopPlan.loop]) {
+      const durationHours = groupDurationHours(
+        group,
+        loopPlan.actualKm,
+        loopPlan.elevationGainM,
+      );
+      groups.push({
+        group,
+        loop: LOOP_OF[group],
+        durationHours,
+        finishTime: finishTime(startMs, durationHours),
+        supplies: computeSupplies({
+          estimatedTimeHours: durationHours,
+          totalKm: loopPlan.actualKm,
+          dryKm: loopPlan.longestDryKm,
+          maxTempC,
+        }),
+      });
+    }
   }
 
   return {
@@ -263,6 +290,7 @@ export async function planOuting(
     date: input.date,
     maxTempC,
     weatherNote,
-    groups: plans,
+    loops: loopPlans,
+    groups,
   };
 }

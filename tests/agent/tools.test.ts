@@ -111,10 +111,15 @@ describe('plan_outing tool', () => {
       lat: station.lat,
       lon: station.lon,
       date: FUTURE_DATE,
-      distancesKm: { easy: baseKm },
+      loopsKm: { main: baseKm },
     }, {} as never));
 
     expect(getPlan(output.plan.id)).toEqual(output.plan);
+    expect(output.plan.groups.map((group) => group.group)).toEqual([
+      'easy',
+      'intermediate',
+      'fast',
+    ]);
     expect(output.message).toContain('Paris Gare de Lyon');
     expect(output.message).toContain('Easy');
   });
@@ -128,7 +133,7 @@ describe('plan_outing tool', () => {
       lat: station.lat,
       lon: station.lon,
       date: FUTURE_DATE,
-      distancesKm: { easy: baseKm },
+      loopsKm: { main: baseKm },
     }, {} as never));
     const modelOutput = await planOutingTool.toModelOutput!(output);
     const text = modelOutput.type === 'text' ? modelOutput.value : JSON.stringify(modelOutput);

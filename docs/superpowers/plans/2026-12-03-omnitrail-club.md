@@ -26,7 +26,7 @@
 
 | Item | Value |
 |---|---|
-| Groups | `easy` 8 km/h, `intermediate` 10 km/h, `fast` 12 km/h flat reference speed (`referenceSpeedKmh` in omni-trail profile) |
+| Groups | `discovery` 8 km/h effort, `easy` 28/3 km/h, `intermediate` ×1.1, `fast` ×1.21 (effort speed, `effortKm = km + D+/100`); discovery runs its own loop, the three others share `main` |
 | Distances | given per group by the user, 3–60 km each (reject outside) |
 | Loop generation | ORS `POST https://api.heigit.org/openrouteservice/v2/directions/foot-hiking/geojson`, body `{coordinates:[[lon,lat]], elevation:true, options:{round_trip:{length:<m>, points:3, seed:<n>}}}`, header `Authorization: <ORS_API_KEY>` |
 | Candidates | seeds `[1,2,3]` per group; keep best score |

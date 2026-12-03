@@ -11,9 +11,9 @@ description: Procédure pas à pas pour préparer, ajuster puis publier une sort
 
 2. **Date et heure** — Demande la date et l'heure de départ si elles manquent. Format local Europe/Paris (`AAAA-MM-JJTHH:mm`).
 
-3. **Distances** — Demande la distance de chaque groupe souhaité (`easy`, `intermediate`, `fast`), entre 3 et 60 km. Un groupe peut être omis.
+3. **Boucles** — Demande la distance de la boucle principale (22 km par défaut, partagée par easy, intermédiaire et fast) et celle de la boucle découverte (12 km par défaut). Chaque boucle va de 3 à 60 km ; tout le monde part ensemble et se retrouve à l'arrivée.
 
-4. **Plan** — Appelle `plan_outing` avec l'identifiant, le nom et les coordonnées de la gare, la date et les distances. Présente le champ `message` tel quel.
+4. **Plan** — Appelle `plan_outing` avec l'identifiant, le nom et les coordonnées de la gare, la date et `loopsKm` (`{ main, discovery }`). Présente le champ `message` tel quel.
 
 5. **Ajustements** — Si l'organisateur veut une autre distance, une autre date ou un autre départ, rappelle `plan_outing` avec les nouvelles valeurs. Ne modifie jamais le plan à la main.
 

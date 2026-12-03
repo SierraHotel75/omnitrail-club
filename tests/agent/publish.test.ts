@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import publishOutingTool from '../../agent/tools/publish_outing';
 import sendAlertTool from '../../agent/tools/send_alert';
-import type { GroupPlan, OutingPlan } from '../../lib/club/planner';
+import { LOOP_OF } from '../../lib/club/pace';
+import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import {
   resetPublishStateForTests,
   setSenderForTests,
@@ -17,15 +18,25 @@ const station = {
   lon: 2.374437,
 };
 
-function group(id: GroupId): GroupPlan {
+function loop(): LoopPlan {
   return {
-    group: id,
+    loop: 'main',
     targetKm: 10,
     actualKm: 10.2,
     elevationGainM: 120,
-    estimatedTimeHours: 1.26,
     waterPoints: [{ name: 'Fontaine X', kmFromStart: 3.4 }],
     longestDryKm: 4.2,
+    gpx: '<gpx />',
+    seed: 2,
+  };
+}
+
+function group(id: GroupId): GroupPace {
+  return {
+    group: id,
+    loop: LOOP_OF[id],
+    durationHours: 1.26,
+    finishTime: '10:16',
     supplies: {
       waterTotalMl: 1000,
       waterCarryMl: 500,
@@ -33,8 +44,6 @@ function group(id: GroupId): GroupPlan {
       gels: 4,
       ratePerHourMl: 500,
     },
-    gpx: '<gpx />',
-    seed: 2,
   };
 }
 
@@ -45,6 +54,7 @@ function plan(overrides: Partial<OutingPlan> = {}): OutingPlan {
     date: '2026-12-13T09:00',
     maxTempC: 18,
     weatherNote: null,
+    loops: [loop()],
     groups: [group('easy')],
     ...overrides,
   };

@@ -1,10 +1,16 @@
-import type { GroupPlan, OutingPlan } from './planner';
+import type { GroupPace, LoopPlan, OutingPlan } from './planner';
 import type { JourneyCheck } from './transit';
-import type { GroupId } from './types';
+import type { GroupId, LoopId } from './types';
+
+const LOOP_LABEL: Record<LoopId, string> = {
+  discovery: 'Découverte',
+  main: 'Principale',
+};
 
 const GROUP_LABEL: Record<GroupId, string> = {
+  discovery: 'Découverte',
   easy: 'Easy',
-  intermediate: 'Intermediate',
+  intermediate: 'Intermédiaire',
   fast: 'Fast',
 };
 
@@ -44,6 +50,13 @@ function formatTime(date: string): string {
   return `${hour} h ${String(minute).padStart(2, '0')}`;
 }
 
+// "12:00" -> "12 h 00" (finish times are already Europe/Paris wall clock).
+function formatFinishTime(value: string): string {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return value;
+  return `${Number(match[1])} h ${match[2]}`;
+}
+
 // 10.2 -> "10,2" (French decimal comma).
 function decimal(value: number, digits = 1): string {
   return value.toFixed(digits).replace('.', ',');
@@ -64,18 +77,25 @@ function duration(hours: number): string {
   return m === 0 ? `~${h} h` : `~${h} h ${String(m).padStart(2, '0')}`;
 }
 
-function waterPointsLine(group: GroupPlan): string {
-  if (group.waterPoints.length === 0) return "🚰 Aucun point d'eau trouvé";
+function waterPointsLine(loop: LoopPlan): string {
+  if (loop.waterPoints.length === 0) return "🚰 Aucun point d'eau trouvé";
 
-  const shown = group.waterPoints
+  const shown = loop.waterPoints
     .slice(0, MAX_WATER_POINTS_SHOWN)
     .map((point) => `km ${decimal(point.kmFromStart)} ${point.name}`);
-  const hidden = group.waterPoints.length - shown.length;
+  const hidden = loop.waterPoints.length - shown.length;
   const list = hidden > 0 ? `${shown.join(', ')}, … et ${hidden} autres` : shown.join(', ');
   return `🚰 Points d'eau : ${list}`;
 }
 
-function formatGroup(group: GroupPlan): string {
+function formatLoop(loop: LoopPlan): string {
+  return [
+    `*Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km, D+ ${Math.round(loop.elevationGainM)} m*`,
+    waterPointsLine(loop),
+  ].join('\n');
+}
+
+function formatGroup(group: GroupPace): string {
   const supplies = group.supplies;
   const food =
     supplies.foodKcal === 0
@@ -83,10 +103,9 @@ function formatGroup(group: GroupPlan): string {
       : `🍫 Nourriture : ${supplies.foodKcal} kcal (${supplies.gels} gel${supplies.gels > 1 ? 's' : ''})`;
 
   return [
-    `*${GROUP_LABEL[group.group]} — ${decimal(group.actualKm)} km, D+ ${Math.round(group.elevationGainM)} m, ${duration(group.estimatedTimeHours)}*`,
+    `*${GROUP_LABEL[group.group]} — ${duration(group.durationHours)}, arrivée ${formatFinishTime(group.finishTime)}*`,
     `💧 Eau : ${liters(supplies.waterCarryMl)} au départ (${liters(supplies.waterTotalMl)} sur la sortie)`,
     food,
-    waterPointsLine(group),
   ].join('\n');
 }
 
@@ -101,7 +120,7 @@ export function formatOutingPlan(plan: OutingPlan): string {
   const lines = [`*${plan.station.name} — ${formatDay(plan.date)}, ${formatTime(plan.date)}*`];
   if (plan.weatherNote) lines.push(`⚠️ ${plan.weatherNote}`);
 
-  const blocks = plan.groups.map(formatGroup);
+  const blocks = [...plan.loops.map(formatLoop), ...plan.groups.map(formatGroup)];
   return clampToWhatsApp([lines.join('\n'), ...blocks].join('\n\n'));
 }
 

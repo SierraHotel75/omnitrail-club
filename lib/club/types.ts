@@ -1,5 +1,7 @@
 // Shared types for the OmniTrail Club agent.
-export type GroupId = 'easy' | 'intermediate' | 'fast';
+export type GroupId = 'discovery' | 'easy' | 'intermediate' | 'fast';
+
+export type LoopId = 'discovery' | 'main';
 
 export type LatLon = { lat: number; lon: number };
 
