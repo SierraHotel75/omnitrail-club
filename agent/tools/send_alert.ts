@@ -26,12 +26,14 @@ export default defineTool({
   },
   async execute({ planId, text }, ctx) {
     requirePlan(planId);
-    if (wasSent(planId, 'send_alert')) {
+    // Keyed on the text too: J-1 and J0 checks send different alerts for the same outing.
+    const alertKey = `${planId}:${text}`;
+    if (wasSent(alertKey, 'send_alert')) {
       return { status: 'already_sent' as const, planId, recipients: [] };
     }
 
     const recipients = await sendToSubscribers(ctx, text);
-    markSent(planId, 'send_alert');
+    markSent(alertKey, 'send_alert');
     return { status: 'sent' as const, planId, recipients };
   },
   toModelOutput(output) {

@@ -194,6 +194,12 @@ describe('send_alert tool', () => {
     );
     expect(second.status).toBe('already_sent');
     expect(sender).toHaveBeenCalledTimes(4);
+
+    const other = await run(
+      sendAlertTool.execute({ planId: 'plan-1', text: 'Météo : orages prévus.' }, {} as never),
+    );
+    expect(other.status).toBe('sent');
+    expect(sender).toHaveBeenCalledTimes(6);
   });
 
   it('throws ClubError PLAN_NOT_FOUND for an unknown plan', async () => {
