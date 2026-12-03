@@ -7,6 +7,12 @@ import { isOrganizer, organizerId } from '../../lib/club/subscribers';
 
 const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
 
+// The build evaluates this module even when Telegram is the active channel, and
+// the adapter throws on a missing key. An unguessable per-process value keeps the
+// webhook closed: no signature or verify token can match it.
+const missing = crypto.randomUUID();
+const env = (name: string) => process.env[name] || missing;
+
 function organizerAuth(message: Message) {
   return {
     authenticator: 'whatsapp',
@@ -19,7 +25,12 @@ function organizerAuth(message: Message) {
 export const { bot, channel, send } = chatSdkChannel({
   userName: 'OmniTrail Club',
   adapters: {
-    whatsapp: createWhatsAppAdapter(),
+    whatsapp: createWhatsAppAdapter({
+      accessToken: env('WHATSAPP_ACCESS_TOKEN'),
+      appSecret: env('WHATSAPP_APP_SECRET'),
+      phoneNumberId: env('WHATSAPP_PHONE_NUMBER_ID'),
+      verifyToken: env('WHATSAPP_VERIFY_TOKEN'),
+    }),
   },
   // shortcut: memory state loses subscriptions on restart; use Redis/Upstash before real users
   state: createMemoryState(),
