@@ -118,6 +118,19 @@ describe('runCanary', () => {
     expect(report.steps[2].ok).toBe(true);
   });
 
+  it('fails the plan step when Overpass is down, even though the planner still returns a loop', async () => {
+    const deps = fakeDeps();
+    deps.planner.fetchPOIsAround = (async () => {
+      throw new Error('429 Too Many Requests');
+    }) as unknown as PlannerDeps['fetchPOIsAround'];
+
+    const report = await runCanary(deps, () => NOW);
+
+    expect(report.ok).toBe(false);
+    expect(report.steps[2]).toMatchObject({ name: 'plan', ok: false });
+    expect(report.steps[2].detail).toContain('Overpass');
+  });
+
   it('counts a date without trains as a working check, not an outage', async () => {
     const report = await runCanary(
       fakeDeps({

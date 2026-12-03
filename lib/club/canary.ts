@@ -116,6 +116,8 @@ export async function runCanary(
     );
     const loop = outing.loops.find((candidate) => candidate.loop === 'main');
     if (!loop || loop.actualKm <= 0) throw new Error('Aucune boucle générée.');
+    // The planner degrades silently without Overpass; the canary must not.
+    if (outing.waterDataUnavailable) throw new Error('Overpass indisponible : aucun point d’eau.');
     return {
       detail: `${loop.actualKm.toFixed(1)} km, ${loop.waterPoints.length} point(s) d'eau`,
     };
