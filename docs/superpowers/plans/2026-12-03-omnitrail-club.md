@@ -28,7 +28,7 @@
 |---|---|
 | Groups | `easy` 8 km/h, `intermediate` 10 km/h, `fast` 12 km/h flat reference speed (`referenceSpeedKmh` in omni-trail profile) |
 | Distances | given per group by the user, 3–60 km each (reject outside) |
-| Loop generation | ORS `POST https://api.openrouteservice.org/v2/directions/foot-hiking/geojson`, body `{coordinates:[[lon,lat]], elevation:true, options:{round_trip:{length:<m>, points:3, seed:<n>}}}`, header `Authorization: <ORS_API_KEY>` |
+| Loop generation | ORS `POST https://api.heigit.org/openrouteservice/v2/directions/foot-hiking/geojson`, body `{coordinates:[[lon,lat]], elevation:true, options:{round_trip:{length:<m>, points:3, seed:<n>}}}`, header `Authorization: <ORS_API_KEY>` |
 | Candidates | seeds `[1,2,3]` per group; keep best score |
 | Score | `10 * abs(actualKm - targetKm) / targetKm + longestDryKm` (lower is better) |
 | Water points | `fetchPOIs(points, 200)` filtered on `hasWater` |
@@ -255,3 +255,71 @@ Each line has its test in the owning task (Tasks 4, 5, 4, 4, 3 respectively).
 - Case 07 PR-review agent (separate eve agent / GitHub channel).
 - Case 08 voice note STT, map image, ZDR.
 - Case 03 GPX upload in Sandbox, case 04 drive storage, case 13 daemon + queue, case 10 Python, case 12 skill optimisation loop.
+
+---
+
+## Amendment 2026-12-03 — Task 5b (user decision)
+
+Transit moves from the SNCF/Navitia API to IDFM GTFS open data (no key). Brief: `.superpowers/sdd/2026-12-03-omnitrail-club/task-5b-brief.md` (copied below in substance): build a compact `data/transit-index.json` of direct trips from the club's origin stations; `checkJourney` flags `disrupted` when a date has fewer than half the trains of the same weekday ±7 days (planned works). Task 10's scheduled checks (J-1 18:00, J0 −2 h) use it unchanged — this is the "blocked transport" cron.
+
+---
+
+## Amendment 2026-12-03 (2) — club day model (user decision)
+
+How the club actually runs: everyone takes the same train, starts together, and regroups at the end before taking a train home.
+- **Découverte** runs its own shorter loop (typically 12 km, 300 m D+, 1 h 45 to 2 h).
+- **Easy, intermédiaire and fast share one main loop** (typically 22 km, 600 m D+). Easy takes about 3 h, intermédiaire is 10 % faster and fast is 10 % faster again.
+- Return train times matter, because trains are sparse far from Paris.
+
+### Task 12: Two loops, paced groups
+
+**Files:** Create `lib/club/pace.ts`; Modify `lib/club/types.ts`, `lib/club/planner.ts`, `lib/club/format.ts`, `agent/tools/plan_outing.ts`, `agent/tools/publish_outing.ts` / `agent/schedules/outing-checks.ts` (slowest duration), `agent/skills/club-outing.md`, the Spec values `Groups` row; Test `tests/club/pace.test.ts`, `tests/club/planner.test.ts`, `tests/club/format.test.ts`, `tests/agent/*.test.ts`.
+
+**Interfaces:**
+- `types.ts`: `GroupId = 'discovery' | 'easy' | 'intermediate' | 'fast'`; `LoopId = 'discovery' | 'main'`.
+- `pace.ts`:
+  - `effortKm(km, elevationGainM) = km + elevationGainM / 100`;
+  - `GROUP_EFFORT_KMH = { discovery: 8, easy: 28 / 3, intermediate: 28 / 3 * 1.1, fast: 28 / 3 * 1.21 }`;
+  - `LOOP_OF: Record<GroupId, LoopId>` (discovery → discovery, the others → main);
+  - `groupDurationHours(group, km, elevationGainM): number`.
+- `planner.ts`:
+  - `planOuting({ station, date, loopsKm: { discovery?: number; main?: number } }, deps)`, with 3–60 km per loop as before;
+  - returns `OutingPlan` with `loops: LoopPlan[]` (`{loop, targetKm, actualKm, elevationGainM, waterPoints, longestDryKm, gpx, seed}`, one ORS search per loop, reusing the current seed/score logic) and `groups: GroupPace[]` (`{group, loop, durationHours, finishTime: 'HH:mm', supplies}`);
+  - a `main` loop yields the easy, intermediate and fast groups; a `discovery` loop yields the discovery group;
+  - supplies come per group from its own duration (`computeSupplies`).
+- `format.ts`: one block per loop (km, D+, water points), then one line per group: label (`Découverte`, `Easy`, `Intermédiaire`, `Fast`), duration, estimated finish time, water and gels.
+- `plan_outing` input: `loopsKm: { discovery?, main? }`. Descriptions suggest 12 and 22 km.
+- Feedback check: `slowestHours` = the max of `groups[].durationHours`.
+- Skill step 3: ask the main loop distance (default 22 km, shared by easy, intermédiaire and fast) and the découverte loop distance (default 12 km). Everyone starts together.
+
+- [ ] **Step 1: Failing tests:**
+  - `groupDurationHours('easy', 22, 600)` = 3;
+  - `groupDurationHours('intermediate', 22, 600)` ≈ 2.727;
+  - `groupDurationHours('fast', 22, 600)` ≈ 2.479;
+  - `groupDurationHours('discovery', 12, 300)` = 1.875;
+  - planner with fixtures and `loopsKm {discovery: 12, main: 22}` → 2 loops, 4 groups, easy and fast share the same `gpx`, and easy's `finishTime` = start + 3 h when the fixture loop is 22 km / 600 m;
+  - format shows the 4 group labels and finish times.
+- [ ] **Step 2:** Implement, then PASS + `npx tsc --noEmit` + `npx eve build`.
+- [ ] **Step 3:** Commit `feat(club): shared main loop with paced groups`.
+
+### Task 13: Train day (outbound boardings, return trains)
+
+**Files:** Modify `lib/club/gtfs-index.ts`, `lib/club/transit.ts`, `agent/tools/check_transit.ts`, `agent/skills/club-outing.md`; Test `tests/club/gtfs-index.test.ts`, `tests/club/transit.test.ts` (`tests/fixtures/gtfs-mini` extended as needed).
+
+**Interfaces:**
+- `TransitIndex` gains:
+  - `trips: Record<string, [string, string][]>`: short trip key → `[stopAreaId, 'HH:MM']` for the stops from the origin onward;
+  - a 4th field (trip key) on each `arrivals` entry;
+  - `departures: Record<string, [string, string, string][]>`: stationId → `[serviceId, departure from station, arrival at origin]` for direct trains back to an origin.
+- `checkJourney` result gains `boardings: { stationName: string; departure: 'HH:mm' }[]`: the chosen train's stops before the destination, origin first. Example: "RDV Paris Gare du Nord, train de 8 h 16, ou montez à X à 8 h 25".
+- `returnTrains({ fromId, after: 'YYYY-MM-DDTHH:mm', index, limit = 3 }): { departure, arrival }[]`: the next direct trains to an origin.
+- `check_transit` gets an optional `returnAfter` and returns `returns`. Skill: call it with `returnAfter` = the latest group `finishTime` + 15 min (everyone regroups first).
+- shortcut: no platform (quai) in static GTFS, so the message says "quai affiché en gare".
+
+- [ ] **Step 1: Failing tests** on gtfs-mini:
+  - boardings list the origin first, then the intermediate stops in time order;
+  - `returnTrains` returns the next trains after `after`, at most `limit`, only on active service dates.
+- [ ] **Step 2:** Implement, rebuild `data/transit-index.json` with the existing build script, then PASS + typecheck.
+- [ ] **Step 3:** Commit `feat(club): outbound boardings and return trains`.
+
+Out of plan for now: live GPS group tracking on an interactive map (WhatsApp Cloud API does not stream live locations). A cheaper first step would be a static Vercel map page of the loops (GPX). Decide at the audit.
