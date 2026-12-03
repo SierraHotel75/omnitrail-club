@@ -7,3 +7,4 @@ dist/
 .output/
 .vercel/
 data/transit-index.json
+*.xlsx

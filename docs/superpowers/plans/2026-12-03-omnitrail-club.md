@@ -323,3 +323,49 @@ How the club actually runs: everyone takes the same train, starts together, and 
 - [ ] **Step 3:** Commit `feat(club): outbound boardings and return trains`.
 
 Out of plan for now: live GPS group tracking on an interactive map (WhatsApp Cloud API does not stream live locations). A cheaper first step would be a static Vercel map page of the loops (GPX). Decide at the audit.
+
+### Task 11: Pacers confirm the plan (sheet → WhatsApp → Oui/Non)
+
+The club keeps its Google Sheet "Dispos pacers". It has one tab per month (`Input Décembre`, ...) with this layout:
+- **Header row:** `Participation /mois | Pacer | <date> | <date> | ...`. The dates alternate Tuesday trail and Saturday long run.
+- **Pacer rows:** one row per pacer, the name in column B.
+- **Cells:** `Découverte`, `Easy`, `Intermediaire` or `Fast`, with an ` SL` suffix on Saturday long runs. The other values are `❓ Peut-être`, `❌ Pas dispo`, or empty.
+
+The real file holds members' first names, so it is never committed (`*.xlsx` is gitignored). Tests use a synthetic CSV with fake names.
+
+**Files:**
+- Create `lib/club/pacers.ts`, `agent/tools/ask_pacers.ts`, `agent/tools/pacer_status.ts`, `tests/fixtures/pacers-december.csv`.
+- Modify `agent/channels/whatsapp.ts`, `lib/club/deps.ts`, `.env.example`, `agent/skills/club-outing.md`.
+- Test `tests/club/pacers.test.ts`, `tests/agent/pacers.test.ts`.
+
+**Interfaces:**
+- `parsePacerSheet(csv: string): PacerSlot[]`, where `PacerSlot = { date: 'YYYY-MM-DD'; pacer: string; status: 'available' | 'maybe' | 'unavailable'; group: GroupId | null; longRun: boolean }`.
+  - It finds the header row by the cell `Pacer`.
+  - Date cells are `dd/mm/yyyy`, `yyyy-mm-dd` or an Excel serial. Add `// shortcut: Google CSV export date format assumed, check on the real sheet`.
+  - Group mapping: `Découverte` → `discovery`, `Easy` → `easy`, `Intermediaire` → `intermediate`, `Fast` → `fast`. Trim the cell and strip `SL` first.
+  - Empty cells produce no slot.
+- `availablePacers(slots, date): { pacer, group }[]`: only `available` slots, and only that date.
+- `pacerPhone(name, env = process.env.CLUB_PACERS)`. Env format `Prénom:33612345678,...`. Matching ignores accents, case and spaces. A pacer with no phone is skipped and reported to the organizer.
+- Source: the `fetchPacerSheet()` dep fetches `PACERS_SHEET_CSV_URL` (the published CSV of the month tab); tests inject the fixture text.
+- `ask_pacers({ planId })`, behind approval:
+  - prompt: `Demander à N pacers de valider la sortie <station> du <date> ?`;
+  - it sends each available pacer: `Salut <prénom> ! Sortie <station> le <date>, départ <heure>, tu encadres le groupe <Label> (<km> km, fin vers <finishTime>). Tu valides ? Réponds OUI ou NON.`;
+  - it stores the pending state in memory, `planId → phone → { pacer, group, answer: 'pending' | 'yes' | 'no' }`, idempotent per planId.
+- Inbound replies, in `whatsapp.ts`, run before the organizer check and without calling the model:
+  - a non-organizer sender with a pending request whose text matches `^\s*(oui|yes|ok|non|no)\b` (ignoring case and accents) is recorded;
+  - the bot replies `Merci, c'est noté !`;
+  - the bot sends the organizer a summary: `<prénom> : ✅/❌ (<Label>). Réponses : x/y.`;
+  - other non-organizer messages still get the denied reply.
+- `pacer_status({ planId })` returns each pacer's answer for the organizer.
+- Skill: after the organizer validates the plan, offer `ask_pacers` before `publish_outing`.
+
+- [ ] **Step 1: Failing tests:**
+  - the fixture parses into slots, with the right group and SL handling;
+  - `availablePacers` returns available pacers only;
+  - accent-insensitive phone lookup works;
+  - `ask_pacers` sends 1 message per pacer with a phone (via `setSenderForTests`), and a second call sends nothing;
+  - a pacer reply `Oui !` gets recorded and the organizer is notified;
+  - `non merci` is recorded as no;
+  - an unrelated pacer message gets the denied reply.
+- [ ] **Step 2:** Implement, then PASS + `npx tsc --noEmit` + `npx eve build`.
+- [ ] **Step 3:** Commit `feat(agent): pacers confirm outings over WhatsApp`.
