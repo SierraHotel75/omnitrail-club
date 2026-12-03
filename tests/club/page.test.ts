@@ -134,7 +134,7 @@ describe('renderOutingPage', () => {
     expect(html).toContain('10,2 km');
     expect(html).toContain('~1 h 16');
     expect(html).toContain('Boucle Principale');
-    expect(html).toContain('href="gpx/main"');
+    expect(html).toContain('href="plan-1/gpx/main"');
     expect(html).toContain('Télécharger le GPX');
     expect(html).toContain('leaflet@1.9.4/dist/leaflet.js');
     expect(html).toContain('id="map"');

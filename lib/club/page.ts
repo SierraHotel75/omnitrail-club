@@ -415,7 +415,8 @@ function renderReturns(trains: OutingPageTrains): string {
 function renderLoops(plan: OutingPlan): string {
   return plan.loops
     .map((loop) => {
-      const download = `gpx/${encodeURIComponent(loop.loop)}`;
+      // The page URL has no trailing slash, so the relative link must repeat the id.
+      const download = `${encodeURIComponent(plan.id)}/gpx/${encodeURIComponent(loop.loop)}`;
       return `<div class="loop">
 <div class="loop-head">
 <h3>Boucle ${escapeHtml(LOOP_LABEL[loop.loop])}</h3>
