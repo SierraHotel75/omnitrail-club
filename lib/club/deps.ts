@@ -4,6 +4,7 @@ import { fetchPOIs } from '../omnitrail/osmClient';
 import { fetchWeather } from '../omnitrail/weatherClient';
 import { generateRoundTrip } from './ors';
 import type { PlannerDeps } from './planner';
+import { fetchStationDisruptions } from './prim';
 import {
   checkJourney,
   findStations,
@@ -63,11 +64,47 @@ export function realPlannerDeps(): PlannerDeps {
   };
 }
 
-export function realTransitDeps(): TransitDeps {
+// Shift a "YYYY-MM-DDTHH:mm" local time by a number of minutes.
+function shiftLocalTime(value: string, minutes: number): string {
+  const [date, time] = value.split('T');
+  const [year, month, day] = date.split('-').map(Number);
+  const [hours, mins] = time.split(':').map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day, hours, mins + minutes));
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return (
+    `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}` +
+    `T${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())}`
+  );
+}
+
+export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): TransitDeps {
   return {
     findStations: async (query) => findStations(query, loadTransitIndex()),
-    checkJourney: async ({ stationId, arriveBy }) =>
-      checkJourney({ toId: stationId, arriveBy, index: loadTransitIndex() }),
+    checkJourney: async ({ stationId, arriveBy }) => {
+      const check = checkJourney({ toId: stationId, arriveBy, index: loadTransitIndex() });
+      const apiKey = process.env.PRIM_API_KEY;
+      if (!apiKey) return check;
+
+      try {
+        const disruptions = await fetchStationDisruptions({
+          stopAreaId: stationId,
+          from: shiftLocalTime(arriveBy, -3 * 60),
+          to: arriveBy,
+          apiKey,
+          fetchFn: overrides.fetchFn,
+        });
+        if (disruptions.length === 0) return check;
+
+        return {
+          ...check,
+          status: check.status === 'no_journey' ? 'no_journey' : 'disrupted',
+          disruptions: [...check.disruptions, ...disruptions],
+        };
+      } catch (error) {
+        console.warn('PRIM disruptions unavailable:', error);
+        return check;
+      }
+    },
   };
 }
 
