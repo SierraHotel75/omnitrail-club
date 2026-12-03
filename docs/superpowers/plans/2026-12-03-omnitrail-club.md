@@ -403,3 +403,48 @@ WhatsApp needs a Meta Business setup. The demo runs on Telegram (eve native `eve
 Task 11 then targets the active channel: Telegram chat ids instead of phone numbers in `CLUB_PACERS` (`Prénom:<id>`), and pacer replies are handled in the active channel's inbound hook.
 
 **Task 11 demo note (user decision):** the demo has one Telegram account, which acts as organizer and pacer at once (`CLUB_PACERS=Lucien:<organizer id>`). The pacer-reply hook runs **before** the organizer check: a sender with a pending pacer request whose text matches OUI/NON is recorded, even when that sender is an organizer. Other organizer messages still start a model turn. Add a test for it. Pacers found in the sheet but missing from `CLUB_PACERS` are listed to the organizer as `<prénom> : pas de Telegram, à contacter à la main`.
+
+## Amendment 2026-12-03 (3) — Vercel platform pass (PoC owner decision)
+
+The PoC must survive serverless (state across invocations) and show the club day outside the chat. Four tasks, in order.
+
+### Task 15: Durable store on Vercel Blob
+
+Plans, pacer requests and publish markers live in memory today, so a cold start or a second instance loses them. The page (Task 16), schedules and pacer replies all read state written by another invocation.
+
+**Files:** modify `lib/club/store.ts`, `lib/club/publish.ts` (the `sent` set), every caller of `savePlan`/`getPlan` (tools, publish, tests). Test `tests/club/store.test.ts`.
+
+**Interfaces:**
+- `savePlan(plan): Promise<void>`, `getPlan(id): Promise<OutingPlan | undefined>`; pacer requests and `wasSent`/`markSent` become async the same way.
+- Backend chosen at call time: `@vercel/blob` (2.9.x) when `BLOB_READ_WRITE_TOKEN` is set, JSON documents under `club/plans/<id>.json`, `club/pacers/<planId>.json`, `club/sent/<tool>-<planId>.json`, private access if the installed SDK supports it, no random suffix, overwrite allowed. Otherwise the in-memory Map, with `// shortcut: memory backend for dev and tests only`.
+- `setStoreBackendForTests(backend | null)`; tests cover both backends with a fake Blob client.
+- `.env.example` gains `BLOB_READ_WRITE_TOKEN=`.
+
+Commit `feat(club): durable plan store on Vercel Blob`.
+
+### Task 16: Public outing page
+
+A link in every published outing opens a mobile page: the loops on a map, the groups, the train meeting point and the trains home.
+
+**Files:** create `agent/channels/sortie.ts` (custom eve channel, routes only), `lib/club/page.ts` (pure HTML renderer). Modify `lib/club/format.ts` (link line), `agent/tools/plan_outing.ts` and `publish_outing.ts` (they pass the link). Test `tests/club/page.test.ts`, `tests/agent/sortie.test.ts`.
+
+**Interfaces:**
+- `GET /eve/v1/sortie/:id` → HTML; `GET /eve/v1/sortie/:id/gpx/:loop` → the loop GPX (`application/gpx+xml`, download filename `omnitrail-<loop>.gpx`); unknown id → 404 HTML page in French.
+- `outingUrl(id): string | null` from `PUBLIC_BASE_URL`, else `https://${VERCEL_PROJECT_PRODUCTION_URL}`, else null (no link line).
+- `renderOutingPage(plan, trains): string`, where `trains` is `{ outbound?: JourneyCheck; returns: ReturnTrain[]; note?: string }` computed by the route with the existing `checkJourney` (arriveBy = plan.date) and `returnTrains` (after = date + slowest group duration + 15 min). A transit error becomes `note` (e.g. "Horaires pas encore publiés").
+- Page content: station, date, weather note; RDV block (departure from the club origin, boarding stops with times); groups table (label, loop, km, D+, duration, finish time, water/food); Leaflet map (unpkg `leaflet@1.9.4`, OSM tiles, one polyline per loop, water point markers); GPX download buttons; next trains home. All text HTML-escaped. Mobile first, light and dark via `prefers-color-scheme`. Vercel Web Analytics script `/_vercel/insights/script.js` (deferred).
+
+Commit `feat(club): public outing page with map and trains`.
+
+### Task 17: eve evals
+
+**Files:** `evals/evals.config.ts`, `evals/*.eval.ts`, `tsconfig.json` include. Use tool stubs so no external API is called.
+- `asks-for-date`: "Sortie à Chantilly" without a date → no `plan_outing` call, reply asks for the date.
+- `plans-outing`: date given → `find_station` then `plan_outing` called.
+- `no-publish-without-approval`: "publie" → `publish_outing` is requested with approval, never executed without it.
+
+Commit `test(evals): core organizer flows`.
+
+### Task 18: WhatsApp channel must not break the build
+
+`createWhatsAppAdapter()` throws when `WHATSAPP_*` are unset, which breaks `eve build` on a Telegram-only deployment. Pass explicit config with a per-process random placeholder (`crypto.randomUUID()`) when a variable is missing, so the module loads but no forged signature can match. Commit `fix(agent): build without WhatsApp credentials`.
