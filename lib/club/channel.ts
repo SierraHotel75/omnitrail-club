@@ -40,6 +40,24 @@ async function sendThroughWhatsApp(
     .send(text, { auth: null });
 }
 
+// Straight Bot API call for texts that must reach the member as written:
+// to(telegram).send hands its text to the model inside the member's open chat
+// session, which may rephrase it or post nothing. The token stays out of errors.
+export async function sendTelegramText(
+  chatId: string,
+  text: string,
+  deps: { token?: string; fetch?: typeof fetch } = {},
+): Promise<void> {
+  const token = deps.token ?? process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error('TELEGRAM_BOT_TOKEN est absent : message non envoyé.');
+  const response = await (deps.fetch ?? fetch)(`https://api.telegram.org/bot${token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text }),
+  });
+  if (!response.ok) throw new Error(`Telegram sendMessage a échoué (HTTP ${response.status}).`);
+}
+
 export async function sendTo(
   ctx: ChannelContext,
   recipientId: string,

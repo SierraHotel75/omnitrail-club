@@ -1,5 +1,5 @@
 import type { ToolContext } from 'eve/tools';
-import { sendTo } from './channel';
+import { activeChannel, sendTelegramText, sendTo } from './channel';
 import type { OutingPlan } from './planner';
 import {
   clearSentMarkersForTests,
@@ -59,12 +59,13 @@ export function setSenderForTests(sender: TextSender | null): void {
   testSender = sender;
 }
 
-// context.to starts a session on the destination channel, which is how eve posts
-// proactively. channel.ts builds the Telegram chatId target or the WhatsApp
-// whatsapp:{phoneNumberId}:{userWaId} thread id. Tests swap the sender through
-// setSenderForTests so both subscribers and pacers stay offline.
+// Telegram texts go straight to the Bot API so members get them word for word.
+// shortcut: WhatsApp still uses context.to, which hands the text to the model in
+// a session; switch it to a direct send if the club moves to WhatsApp.
+// Tests swap the sender through setSenderForTests so everyone stays offline.
 export async function sendText(ctx: ToolContext, recipient: string, text: string): Promise<void> {
   if (testSender) await testSender(recipient, text);
+  else if (activeChannel() === 'telegram') await sendTelegramText(recipient, text);
   else await sendTo(ctx, recipient, text);
 }
 

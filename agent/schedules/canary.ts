@@ -1,6 +1,6 @@
 import { defineSchedule } from 'eve/schedules';
-import { formatCanaryAlert, runCanary, sendTelegramAlert } from '../../lib/club/canary';
-import { activeChannel, sendTo } from '../../lib/club/channel';
+import { formatCanaryAlert, runCanary } from '../../lib/club/canary';
+import { activeChannel, sendTelegramText, sendTo } from '../../lib/club/channel';
 import { organizerId } from '../../lib/club/subscribers';
 
 // Daily canary on the real dependencies (transit index, PRIM, ORS, Overpass,
@@ -18,7 +18,7 @@ export default defineSchedule({
     if (!recipient) return;
 
     const alert = formatCanaryAlert(report);
-    if (activeChannel() === 'telegram') await sendTelegramAlert(recipient, alert);
+    if (activeChannel() === 'telegram') await sendTelegramText(recipient, alert);
     // shortcut: WhatsApp still goes through an agent session, switch to a direct send if it is used.
     else await sendTo({ to }, recipient, alert);
   },

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { formatCanaryAlert, runCanary, sendTelegramAlert } from '../../lib/club/canary';
+import { formatCanaryAlert, runCanary } from '../../lib/club/canary';
+import { sendTelegramText } from '../../lib/club/channel';
 import type { ClubDeps } from '../../lib/club/deps';
 import type { PlannerDeps } from '../../lib/club/planner';
 import type { GpxPoint } from '../../lib/omnitrail/types';
@@ -177,13 +178,13 @@ describe('formatCanaryAlert', () => {
   });
 });
 
-describe('sendTelegramAlert', () => {
+describe('sendTelegramText', () => {
   // The alert must reach the organizer verbatim even when the model or AI Gateway
   // is down, so it goes straight to the Bot API instead of through an agent session.
   it('posts the text verbatim to the organizer through Bot API sendMessage', async () => {
     const fetchFn = vi.fn(async () => new Response('{"ok":true}', { status: 200 }));
 
-    await sendTelegramAlert('42', '⚠️ Canary OmniTrail : 1 étape en échec', {
+    await sendTelegramText('42', '⚠️ Canary OmniTrail : 1 étape en échec', {
       token: 'bot-token',
       fetch: fetchFn as unknown as typeof fetch,
     });
@@ -200,7 +201,7 @@ describe('sendTelegramAlert', () => {
   it('throws without leaking the token when Telegram refuses the message', async () => {
     const fetchFn = vi.fn(async () => new Response('{"ok":false}', { status: 403 }));
 
-    const sending = sendTelegramAlert('42', 'x', {
+    const sending = sendTelegramText('42', 'x', {
       token: 'bot-token',
       fetch: fetchFn as unknown as typeof fetch,
     });
