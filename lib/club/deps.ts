@@ -109,7 +109,15 @@ export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): Tra
 }
 
 export function realDeps(): ClubDeps {
-  return { planner: realPlannerDeps(), transit: realTransitDeps() };
+  // Getters: a missing ORS key must not break the transit tools, and vice versa.
+  return {
+    get planner() {
+      return realPlannerDeps();
+    },
+    get transit() {
+      return realTransitDeps();
+    },
+  };
 }
 
 let override: ClubDeps | null = null;

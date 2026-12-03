@@ -13,13 +13,34 @@ interface PrimMessage {
 }
 
 interface PrimDisruption {
+  id?: string;
   tags?: string[];
   application_periods?: PrimPeriod[];
   messages?: PrimMessage[];
 }
 
+interface PrimLineReport {
+  line?: {
+    physical_modes?: { id?: string }[];
+    links?: { type?: string; id?: string }[];
+  };
+}
+
 interface PrimResponse {
   disruptions?: PrimDisruption[];
+  line_reports?: PrimLineReport[];
+}
+
+// Disruption ids attached to non-bus lines (runners come by train, metro or tram).
+function railDisruptionIds(reports: PrimLineReport[]): Set<string> {
+  const ids = new Set<string>();
+  for (const { line } of reports) {
+    if (line?.physical_modes?.every((mode) => mode.id === 'physical_mode:Bus')) continue;
+    for (const link of line?.links ?? []) {
+      if (link.type === 'disruption' && link.id) ids.add(link.id);
+    }
+  }
+  return ids;
 }
 
 // "YYYY-MM-DDTHH:mm" (Paris local) -> "YYYYMMDDTHHmmss" (PRIM format).
@@ -55,8 +76,10 @@ export async function fetchStationDisruptions(opts: {
   const fromPrim = toPrimTime(from);
   const toPrim = toPrimTime(to);
 
+  const railIds = railDisruptionIds(data.line_reports ?? []);
   const titles = new Set<string>();
   for (const disruption of data.disruptions ?? []) {
+    if (!disruption.id || !railIds.has(disruption.id)) continue;
     if (disruption.tags?.includes('Ascenseur')) continue;
     if (!disruption.application_periods?.some((period) => overlaps(period, fromPrim, toPrim))) {
       continue;

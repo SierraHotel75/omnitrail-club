@@ -13,6 +13,7 @@ const gtfsDir = fileURLToPath(new URL('../fixtures/gtfs-mini', import.meta.url))
 const fixture = {
   disruptions: [
     {
+      id: 'd-elev',
       status: 'active',
       tags: ['Ascenseur'],
       severity: { effect: 'SIGNIFICANT_DELAYS' },
@@ -22,6 +23,7 @@ const fixture = {
       ],
     },
     {
+      id: 'd-works',
       status: 'future',
       tags: ['Travaux'],
       severity: { effect: 'SIGNIFICANT_DELAYS' },
@@ -32,6 +34,7 @@ const fixture = {
       ],
     },
     {
+      id: 'd-tomorrow',
       status: 'future',
       tags: [],
       severity: { effect: 'SIGNIFICANT_DELAYS' },
@@ -39,12 +42,24 @@ const fixture = {
       messages: [{ text: 'Incident demain', channel: { types: ['title'] } }],
     },
     {
+      id: 'd-works-dup',
       status: 'future',
       tags: ['Travaux'],
       severity: { effect: 'SIGNIFICANT_DELAYS' },
       application_periods: [{ begin: '20261205T080000', end: '20261205T083000' }],
       messages: [{ text: 'Travaux lignes H et K', channel: { types: ['title'] } }],
     },
+    {
+      id: 'd-bus',
+      status: 'active',
+      tags: [],
+      application_periods: [{ begin: '20261205T070000', end: '20261205T090000' }],
+      messages: [{ text: 'Bus de Noël', channel: { types: ['title'] } }],
+    },
+  ],
+  line_reports: [
+    { line: { physical_modes: [{ id: 'physical_mode:LocalTrain' }], links: ['d-elev', 'd-works', 'd-tomorrow', 'd-works-dup'].map((id) => ({ type: 'disruption', id })) } },
+    { line: { physical_modes: [{ id: 'physical_mode:Bus' }], links: [{ type: 'disruption', id: 'd-bus' }] } },
   ],
 };
 
@@ -75,7 +90,7 @@ const BASE = {
 };
 
 describe('fetchStationDisruptions', () => {
-  it('keeps overlapping disruptions, drops elevator outages and deduplicates titles', async () => {
+  it('keeps overlapping rail disruptions, drops elevator and bus ones, deduplicates titles', async () => {
     const { fetchFn } = stubFetch(jsonResponse(fixture));
 
     const disruptions = await fetchStationDisruptions({ ...BASE, fetchFn });
@@ -149,12 +164,16 @@ describe('realTransitDeps with PRIM', () => {
     const { fetchFn } = stubFetch(jsonResponse({
       disruptions: [
         {
+          id: 'd-h',
           status: 'future',
           tags: [],
           severity: { effect: 'SIGNIFICANT_DELAYS' },
           application_periods: [{ begin: '20261213T080000', end: '20261213T093000' }],
           messages: [{ text: 'Travaux ligne H', channel: { types: ['title'] } }],
         },
+      ],
+      line_reports: [
+        { line: { physical_modes: [{ id: 'physical_mode:LocalTrain' }], links: [{ type: 'disruption', id: 'd-h' }] } },
       ],
     }));
 
