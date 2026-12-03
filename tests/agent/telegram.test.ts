@@ -2,13 +2,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TelegramChatType, TelegramContext, TelegramMessage } from 'eve/channels/telegram';
 import outingChecks, { afterPublish } from '../../agent/schedules/outing-checks';
 import publishOutingTool from '../../agent/tools/publish_outing';
-import telegram, { DENIED_REPLY, onTelegramMessage } from '../../agent/channels/telegram';
+import telegram, {
+  DENIED_REPLY,
+  onTelegramMessage,
+  VOICE_FALLBACK_REPLY,
+} from '../../agent/channels/telegram';
 import { activeChannel, sendTo } from '../../lib/club/channel';
 import { LOOP_OF } from '../../lib/club/pace';
 import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import { resetPublishStateForTests, setSenderForTests } from '../../lib/club/publish';
-import { savePlan } from '../../lib/club/store';
+import {
+  resetPacerStateForTests,
+  savePacerRequests,
+  savePlan,
+} from '../../lib/club/store';
 import type { GroupId } from '../../lib/club/types';
+
+const voice = vi.hoisted(() => ({ transcribeTelegramVoice: vi.fn() }));
+
+vi.mock('../../lib/club/voice', () => ({
+  transcribeTelegramVoice: voice.transcribeTelegramVoice,
+}));
 
 const ENV_KEYS = [
   'CLUB_CHANNEL',
@@ -22,10 +36,13 @@ let previousEnv: Record<string, string | undefined>;
 beforeEach(() => {
   previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   for (const key of ENV_KEYS) delete process.env[key];
+  voice.transcribeTelegramVoice.mockReset();
+  resetPacerStateForTests();
 });
 
 afterEach(() => {
   resetPublishStateForTests();
+  resetPacerStateForTests();
   for (const key of ENV_KEYS) {
     const value = previousEnv[key];
     if (value === undefined) delete process.env[key];
@@ -46,6 +63,17 @@ function telegramMessage(
     messageId: '1',
     raw: {},
     text,
+  };
+}
+
+function voiceMessage(
+  userId: string,
+  duration = 12,
+  chatType: TelegramChatType = 'private',
+): TelegramMessage {
+  return {
+    ...telegramMessage(userId, '', chatType),
+    raw: { voice: { file_id: `voice-${userId}`, duration } },
   };
 }
 
@@ -160,6 +188,82 @@ describe('telegram onMessage', () => {
 
     expect(result).toBeNull();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('transcribes an organizer voice note and hands the text to the model', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    voice.transcribeTelegramVoice.mockResolvedValue('On part à 9 h samedi ?');
+    const { ctx, sendMessage } = fakeContext();
+    const message = voiceMessage('42');
+
+    const result = await onTelegramMessage(ctx, message);
+
+    expect(voice.transcribeTelegramVoice).toHaveBeenCalledWith('voice-42', {
+      durationSeconds: 12,
+    });
+    expect(sendMessage).toHaveBeenCalledWith(
+      "🎙️ J'ai compris : « On part à 9 h samedi ? »",
+    );
+    expect(result?.auth?.principalId).toBe('telegram:42');
+    // eve builds the model turn from this object after the hook, so the
+    // transcript must replace the empty voice-note text.
+    expect(message.text).toBe('On part à 9 h samedi ?');
+    expect(message.raw).toEqual({ voice: { file_id: 'voice-42', duration: 12 } });
+  });
+
+  it('falls back to text when the transcription fails', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    voice.transcribeTelegramVoice.mockRejectedValue(new Error('transcription failed'));
+    const { ctx, sendMessage } = fakeContext();
+
+    const result = await onTelegramMessage(ctx, voiceMessage('42'));
+
+    expect(result).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith(VOICE_FALLBACK_REPLY);
+  });
+
+  it('falls back to text when the voice note is too large', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    voice.transcribeTelegramVoice.mockRejectedValue(
+      new Error('Message vocal trop volumineux'),
+    );
+    const { ctx, sendMessage } = fakeContext();
+
+    const result = await onTelegramMessage(ctx, voiceMessage('42'));
+
+    expect(result).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith(VOICE_FALLBACK_REPLY);
+  });
+
+  it('denies a stranger voice note without transcribing it', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    const { ctx, sendMessage } = fakeContext();
+
+    const result = await onTelegramMessage(ctx, voiceMessage('99'));
+
+    expect(result).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith(DENIED_REPLY);
+    expect(voice.transcribeTelegramVoice).not.toHaveBeenCalled();
+  });
+
+  it('records a pacer OUI sent as a voice note before the organizer check', async () => {
+    await savePacerRequests('plan-voice', {
+      date: '2026-12-05',
+      station: 'Paris Gare de Lyon',
+      requests: {
+        '333': { pacer: 'Chloé', group: 'discovery', answer: 'pending' },
+      },
+    });
+    voice.transcribeTelegramVoice.mockResolvedValue('Oui');
+    const { ctx, sendMessage } = fakeContext();
+
+    const result = await onTelegramMessage(ctx, voiceMessage('333'));
+
+    expect(result).toBeNull();
+    expect(voice.transcribeTelegramVoice).toHaveBeenCalledWith('voice-333', {
+      durationSeconds: 12,
+    });
+    expect(sendMessage).toHaveBeenCalledWith("Merci, c'est noté !");
   });
 });
 

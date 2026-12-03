@@ -6,9 +6,13 @@ import {
   type TelegramMessage,
 } from 'eve/channels/telegram';
 import { recordPacerReply } from '../../lib/club/pacers';
+import { findPendingRequestFor } from '../../lib/club/store';
 import { isOrganizer, organizerId } from '../../lib/club/subscribers';
+import { transcribeTelegramVoice } from '../../lib/club/voice';
 
 export const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
+export const VOICE_FALLBACK_REPLY =
+  "Je n'ai pas pu écouter ce vocal, tu peux l'écrire ?";
 
 const START_PREFIX = 'Salut ! Ton identifiant Telegram est';
 const START_SUFFIX = "Transmets-le à l'organisateur du club.";
@@ -32,6 +36,77 @@ async function notifyOrganizer(
   await ctx.telegram.request('sendMessage', { chat_id: organizer, text: summary });
 }
 
+type VoiceNote = {
+  fileId: string;
+  duration?: number;
+};
+
+// eve parses documents and photos, not voice notes: read the Bot API message
+// itself, which still carries `voice`.
+function voiceNoteOf(message: TelegramMessage): VoiceNote | null {
+  const voice = message.raw.voice;
+  if (typeof voice !== 'object' || voice === null) return null;
+
+  const { file_id: fileId, duration } = voice as {
+    file_id?: unknown;
+    duration?: unknown;
+  };
+  if (typeof fileId !== 'string' || fileId.length === 0) return null;
+
+  return typeof duration === 'number' ? { fileId, duration } : { fileId };
+}
+
+// A voice note is transcribed before any other rule, then handled exactly like
+// the text the organizer would have typed.
+async function handleVoiceNote(
+  ctx: TelegramContext,
+  userId: string,
+  message: TelegramMessage,
+  voice: VoiceNote,
+): Promise<TelegramInboundResult> {
+  const organizer = isOrganizer(userId, process.env.TELEGRAM_ORGANIZERS);
+
+  // Strangers must not cause a transcription (no spend). A pacer with a pending
+  // request is the one exception: their OUI/NON is read from the transcript.
+  if (!organizer && !(await findPendingRequestFor(userId))) {
+    await ctx.telegram.sendMessage(DENIED_REPLY);
+    return null;
+  }
+
+  let transcript: string;
+  try {
+    transcript = await transcribeTelegramVoice(voice.fileId, {
+      durationSeconds: voice.duration,
+    });
+  } catch {
+    await ctx.telegram.sendMessage(VOICE_FALLBACK_REPLY);
+    return null;
+  }
+
+  await ctx.telegram.sendMessage(`🎙️ J'ai compris : « ${transcript} »`);
+
+  // Same order as text: a pacer OUI/NON is recorded before the organizer check.
+  const pacerReply = await recordPacerReply(userId, transcript);
+  if (pacerReply) {
+    await ctx.telegram.sendMessage(pacerReply.reply);
+    await notifyOrganizer(ctx, userId, pacerReply.organizerSummary);
+    return null;
+  }
+
+  if (!organizer) {
+    await ctx.telegram.sendMessage(DENIED_REPLY);
+    return null;
+  }
+
+  // A context-only result never opens a turn: eve normalizes the empty message
+  // away and `opensTurn` stays false. The message object returned by the parser
+  // is the one eve builds the turn from after this hook, so rewrite its text in
+  // place (it is a plain object) and the model receives the transcript as the
+  // organizer's message. `raw` keeps the original Bot API update.
+  (message as { text: string }).text = transcript;
+  return { auth: defaultTelegramAuth(message) };
+}
+
 // Shortcut: WhatsApp answering /start would need a Meta template; Telegram lets
 // us reply directly from the inbound hook, before any model turn.
 export async function onTelegramMessage(
@@ -47,6 +122,9 @@ export async function onTelegramMessage(
     await ctx.telegram.sendMessage(`${START_PREFIX} ${userId}. ${START_SUFFIX}`);
     return null;
   }
+
+  const voice = voiceNoteOf(message);
+  if (voice) return handleVoiceNote(ctx, userId, message, voice);
 
   // Before the organizer check: the demo uses one account as organizer and
   // pacer, and its OUI/NON must be recorded rather than sent to the model.
