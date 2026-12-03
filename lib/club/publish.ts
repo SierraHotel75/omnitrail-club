@@ -68,12 +68,25 @@ export async function sendText(ctx: ToolContext, recipient: string, text: string
   else await sendTo(ctx, recipient, text);
 }
 
-export async function sendToSubscribers(ctx: ToolContext, text: string): Promise<string[]> {
-  const recipients = getSubscribers();
-  for (const recipient of recipients) {
-    await sendText(ctx, recipient, text);
+export type SubscriberSendResult = { sent: string[]; failed: string[] };
+
+export async function sendToSubscribers(
+  ctx: ToolContext,
+  text: string,
+): Promise<SubscriberSendResult> {
+  const sent: string[] = [];
+  const failed: string[] = [];
+  for (const recipient of getSubscribers()) {
+    try {
+      await sendText(ctx, recipient, text);
+      sent.push(recipient);
+    } catch {
+      // One member blocking the bot must not stop the rest of the broadcast.
+      console.warn(`[club] send failed for recipient ${recipient}`);
+      failed.push(recipient);
+    }
   }
-  return recipients;
+  return { sent, failed };
 }
 
 export function resetPublishStateForTests(): void {

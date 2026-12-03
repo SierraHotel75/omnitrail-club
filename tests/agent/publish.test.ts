@@ -6,6 +6,7 @@ import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import {
   resetPublishStateForTests,
   setSenderForTests,
+  wasSent,
 } from '../../lib/club/publish';
 import { savePlan } from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
@@ -142,6 +143,32 @@ describe('publish_outing tool', () => {
       expect(text).toContain('Paris Gare de Lyon');
       expect(text).toContain('Easy');
     }
+  });
+
+  it('keeps broadcasting when one member fails and still marks the outing sent', async () => {
+    const sender = vi.fn(async (recipient: string) => {
+      if (recipient === '33612345678') throw new Error('403 blocked by member');
+    });
+    setSenderForTests(sender);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const output = await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
+
+    expect(output.status).toBe('sent');
+    expect(output.sent).toEqual(['33698765432']);
+    expect(output.failed).toEqual(['33612345678']);
+    expect(sender).toHaveBeenCalledTimes(2);
+    expect(await wasSent('plan-1', 'publish_outing')).toBe(true);
+
+    const modelOutput = await publishOutingTool.toModelOutput!(output);
+    const text = modelOutput.type === 'text' ? modelOutput.value : '';
+    expect(text).toContain('1 membre(s)');
+    expect(text).toContain('1 échec');
+
+    const second = await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
+    expect(second.status).toBe('already_sent');
+    expect(sender).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 
   it('returns already_sent on a second successful call without sending again', async () => {

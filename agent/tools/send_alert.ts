@@ -29,17 +29,18 @@ export default defineTool({
     // Keyed on the text too: J-1 and J0 checks send different alerts for the same outing.
     const alertKey = `${planId}:${text}`;
     if (await wasSent(alertKey, 'send_alert')) {
-      return { status: 'already_sent' as const, planId, recipients: [] };
+      return { status: 'already_sent' as const, planId, sent: [], failed: [] };
     }
 
-    const recipients = await sendToSubscribers(ctx, text);
+    const { sent, failed } = await sendToSubscribers(ctx, text);
     await markSent(alertKey, 'send_alert');
-    return { status: 'sent' as const, planId, recipients };
+    return { status: 'sent' as const, planId, sent, failed };
   },
   toModelOutput(output) {
     const detail =
       output.status === 'sent'
-        ? `Alerte envoyée à ${output.recipients.length} membre(s) pour la sortie ${output.planId}.`
+        ? `Alerte envoyée à ${output.sent.length} membre(s) pour la sortie ${output.planId}, ` +
+          `${output.failed.length} échec${output.failed.length > 1 ? 's' : ''}.`
         : `Alerte déjà envoyée pour la sortie ${output.planId}, rien renvoyé.`;
     return { type: 'text', value: detail };
   },

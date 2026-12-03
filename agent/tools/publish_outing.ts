@@ -36,18 +36,22 @@ export default defineTool({
   async execute({ planId }, ctx) {
     const plan = await requirePlan(planId);
     if (await wasSent(planId, 'publish_outing')) {
-      return { status: 'already_sent' as const, planId, recipients: [] };
+      return { status: 'already_sent' as const, planId, sent: [], failed: [] };
     }
 
-    const recipients = await sendToSubscribers(ctx, formatOutingPlan(plan, outingUrl(plan.id)));
+    const { sent, failed } = await sendToSubscribers(
+      ctx,
+      formatOutingPlan(plan, outingUrl(plan.id)),
+    );
     await markSent(planId, 'publish_outing');
     await afterPublish(plan);
-    return { status: 'sent' as const, planId, recipients };
+    return { status: 'sent' as const, planId, sent, failed };
   },
   toModelOutput(output) {
     const detail =
       output.status === 'sent'
-        ? `Sortie ${output.planId} publiée à ${output.recipients.length} membre(s).`
+        ? `Sortie ${output.planId} publiée à ${output.sent.length} membre(s), ` +
+          `${output.failed.length} échec${output.failed.length > 1 ? 's' : ''}.`
         : `Sortie ${output.planId} déjà publiée, rien renvoyé.`;
     return { type: 'text', value: detail };
   },
