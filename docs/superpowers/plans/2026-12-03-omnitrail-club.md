@@ -344,9 +344,9 @@ The real file holds members' first names, so it is never committed (`*.xlsx` is 
   - Date cells are `dd/mm/yyyy`, `yyyy-mm-dd` or an Excel serial. Add `// shortcut: Google CSV export date format assumed, check on the real sheet`.
   - Group mapping: `Découverte` → `discovery`, `Easy` → `easy`, `Intermediaire` → `intermediate`, `Fast` → `fast`. Trim the cell and strip `SL` first.
   - Empty cells produce no slot.
-- `availablePacers(slots, date): { pacer, group }[]`: only `available` slots, and only that date.
-- `pacerPhone(name, env = process.env.CLUB_PACERS)`. Env format `Prénom:33612345678,...`. Matching ignores accents, case and spaces. A pacer with no phone is skipped and reported to the organizer.
-- Source: the `fetchPacerSheet()` dep fetches `PACERS_SHEET_CSV_URL` (the published CSV of the month tab); tests inject the fixture text.
+- `availablePacers(slots, date): { pacer, group }[]`: only `available` slots, and only that date. Saturday long runs (`longRun: true`) are the priority use case; Tuesday works through the same code as a nice-to-have.
+- Phone numbers: an optional `Téléphone` column in the sheet (the club will add it), read by `parsePacerSheet` into `PacerSlot.phone?`. Otherwise `pacerPhone(name, env = process.env.CLUB_PACERS)`. Env format `Prénom:33612345678,...`. Matching ignores accents, case and spaces. A pacer with no phone is skipped and reported to the organizer.
+- Source: the `fetchPacerSheet()` dep returns the CSV text of the month tab. For now it reads the local file `PACERS_SHEET_CSV_PATH` (the demo copy). Add `// shortcut: local CSV copy; switch to the Google Sheets API with a service account (sheet stays private) for real use`. Tests inject the fixture text. Never make the sheet public.
 - `ask_pacers({ planId })`, behind approval:
   - prompt: `Demander à N pacers de valider la sortie <station> du <date> ?`;
   - it sends each available pacer: `Salut <prénom> ! Sortie <station> le <date>, départ <heure>, tu encadres le groupe <Label> (<km> km, fin vers <finishTime>). Tu valides ? Réponds OUI ou NON.`;
