@@ -36,7 +36,13 @@ export default defineTool({
   async execute({ planId }, ctx) {
     const plan = await requirePlan(planId);
     if (await wasSent(planId, 'publish_outing')) {
-      return { status: 'already_sent' as const, planId, sent: [], failed: [] };
+      return {
+        status: 'already_sent' as const,
+        planId,
+        sent: [],
+        failed: [],
+        checks: 'scheduled' as const,
+      };
     }
 
     const { sent, failed } = await sendToSubscribers(
@@ -44,15 +50,30 @@ export default defineTool({
       formatOutingPlan(plan, outingUrl(plan.id)),
     );
     await markSent(planId, 'publish_outing');
-    await afterPublish(plan);
-    return { status: 'sent' as const, planId, sent, failed };
+    let checks: 'scheduled' | 'failed' = 'scheduled';
+    try {
+      await afterPublish(plan);
+    } catch {
+      // The outing already reached members: a scheduling failure must not make
+      // a retry skip the checks as already_sent.
+      console.warn(`[club] check scheduling failed for plan ${planId}`);
+      checks = 'failed';
+    }
+    return { status: 'sent' as const, planId, sent, failed, checks };
   },
   toModelOutput(output) {
+    if (output.status === 'already_sent') {
+      return {
+        type: 'text',
+        value: `Sortie ${output.planId} déjà publiée, rien renvoyé.`,
+      };
+    }
     const detail =
-      output.status === 'sent'
-        ? `Sortie ${output.planId} publiée à ${output.sent.length} membre(s), ` +
-          `${output.failed.length} échec${output.failed.length > 1 ? 's' : ''}.`
-        : `Sortie ${output.planId} déjà publiée, rien renvoyé.`;
+      `Sortie ${output.planId} publiée à ${output.sent.length} membre(s), ` +
+      `${output.failed.length} échec${output.failed.length > 1 ? 's' : ''}.` +
+      (output.checks === 'failed'
+        ? " Les vérifications automatiques n'ont pas pu être programmées."
+        : '');
     return { type: 'text', value: detail };
   },
 });

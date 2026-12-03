@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterPublish } from '../../agent/schedules/outing-checks';
 import publishOutingTool from '../../agent/tools/publish_outing';
 import sendAlertTool from '../../agent/tools/send_alert';
 import { LOOP_OF } from '../../lib/club/pace';
@@ -11,6 +12,11 @@ import {
 import { savePlan } from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
 import { ClubError, type GroupId } from '../../lib/club/types';
+
+vi.mock('../../agent/schedules/outing-checks', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../agent/schedules/outing-checks')>();
+  return { ...actual, afterPublish: vi.fn(actual.afterPublish) };
+});
 
 const station = {
   id: 'stop_area:SNCF:87686006',
@@ -180,6 +186,45 @@ describe('publish_outing tool', () => {
 
     expect(second.status).toBe('already_sent');
     expect(sender).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports failed checks without failing an already delivered publication', async () => {
+    const previousOrganizers = process.env.CLUB_ORGANIZERS;
+    process.env.CLUB_ORGANIZERS = '33612345678';
+    await savePlan(plan({ date: '2030-12-13T09:00' }));
+    const sender = vi.fn();
+    setSenderForTests(sender);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const actual = await vi.importActual<typeof import('../../agent/schedules/outing-checks')>(
+      '../../agent/schedules/outing-checks',
+    );
+    const failingWriter = {
+      create: vi.fn(async () => {
+        throw new Error('schedule backend down');
+      }),
+    };
+    vi.mocked(afterPublish).mockImplementationOnce((outing) =>
+      actual.afterPublish(outing, failingWriter),
+    );
+
+    try {
+      const output = await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
+
+      expect(output.status).toBe('sent');
+      expect(output.checks).toBe('failed');
+      expect(sender).toHaveBeenCalledTimes(2);
+      expect(await wasSent('plan-1', 'publish_outing')).toBe(true);
+
+      const modelOutput = await publishOutingTool.toModelOutput!(output);
+      const text = modelOutput.type === 'text' ? modelOutput.value : '';
+      expect(text.toLowerCase()).toContain(
+        "les vérifications automatiques n'ont pas pu être programmées",
+      );
+    } finally {
+      warn.mockRestore();
+      if (previousOrganizers === undefined) delete process.env.CLUB_ORGANIZERS;
+      else process.env.CLUB_ORGANIZERS = previousOrganizers;
+    }
   });
 
   it('throws ClubError PLAN_NOT_FOUND for an unknown plan', async () => {
