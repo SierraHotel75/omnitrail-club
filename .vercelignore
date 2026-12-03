@@ -1,0 +1,9 @@
+# Private or heavy local files never leave the machine.
+.env*
+!.env.example
+data/
+*.xlsx
+scripts/try-plan.ts
+.eve/
+.output/
+.superpowers/

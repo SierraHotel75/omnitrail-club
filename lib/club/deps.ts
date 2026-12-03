@@ -148,6 +148,8 @@ export function realPacersDeps(): PacersDeps {
   return {
     // shortcut: local CSV copy; switch to the Google Sheets API with a service account (sheet stays private) for real use
     fetchPacerSheet() {
+      // On Vercel the sheet comes from an env var: the local file is never uploaded.
+      if (process.env.PACERS_SHEET_CSV) return process.env.PACERS_SHEET_CSV;
       const path = requireEnv(
         'PACERS_SHEET_CSV_PATH',
         'Le fichier des dispos pacers est absent : définissez PACERS_SHEET_CSV_PATH.',
