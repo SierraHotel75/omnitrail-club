@@ -6,7 +6,7 @@ description: Procédure pas à pas pour préparer, ajuster puis publier une sort
 
 1. **Gare** — Appelle `find_station` avec le nom donné par l'organisateur.
    - Un seul candidat : utilise-le.
-   - Plusieurs candidats : liste-les (nom + id) et demande lequel choisir.
+   - Plusieurs candidats : liste-les par nom (jamais l'identifiant) et demande lequel choisir.
    - Aucun candidat : demande un nom de gare ou de ville plus précis.
 
 2. **Date et heure** — Demande la date et l'heure de départ si elles manquent. Format local Europe/Paris (`AAAA-MM-JJTHH:mm`).

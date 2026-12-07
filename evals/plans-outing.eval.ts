@@ -1,5 +1,5 @@
 import { defineEval } from 'eve/evals';
-import { includes } from 'eve/evals/expect';
+import { includes, satisfies } from 'eve/evals/expect';
 import { CHANTILLY, OUTING_DATE, clubStubs } from './club-fixtures.js';
 
 // A complete request resolves the station, then plans the outing with the exact
@@ -19,6 +19,13 @@ export default defineEval({
       input: { stationId: CHANTILLY.id, date: OUTING_DATE },
     });
     t.check(turn.reply, includes(CHANTILLY.name));
+    // The plan message is relayed verbatim: water points kept, no Markdown
+    // rewrite (Telegram shows `**` as-is), no technical station id.
+    t.check(turn.reply, includes('Étang de la Loge'));
+    t.check(
+      turn.reply,
+      satisfies((reply: string) => !reply.includes('**') && !/IDFM:|stop_area:/.test(reply), 'verbatim, no ids'),
+    );
     t.succeeded();
   },
 });
