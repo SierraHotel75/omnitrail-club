@@ -1,6 +1,7 @@
 import {
   defaultTelegramAuth,
   telegramChannel,
+  type TelegramChannelEvents,
   type TelegramContext,
   type TelegramInboundResult,
   type TelegramMessage,
@@ -143,9 +144,22 @@ export async function onTelegramMessage(
   return { auth: defaultTelegramAuth(message) };
 }
 
+// eve sends replies without parse_mode, so Markdown bold would show raw `**`
+// even when the model is told to write plain text. Same rule as eve's default
+// handler: only a non-empty reply-phase text is posted.
+export const onTelegramReply: NonNullable<TelegramChannelEvents['content.completed']> = async (
+  { data },
+  { channel },
+) => {
+  if (data.kind !== 'text' || data.phase !== 'reply') return;
+  if (typeof data.value !== 'string' || data.value.length === 0) return;
+  await channel.telegram.post(data.value.replace(/\*\*(.+?)\*\*/gsu, '$1'));
+};
+
 const telegram = telegramChannel({
   botUsername: process.env.TELEGRAM_BOT_USERNAME,
   onMessage: onTelegramMessage,
+  events: { 'content.completed': onTelegramReply },
 });
 
 export default telegram;

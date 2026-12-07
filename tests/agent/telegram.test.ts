@@ -5,6 +5,7 @@ import publishOutingTool from '../../agent/tools/publish_outing';
 import telegram, {
   DENIED_REPLY,
   onTelegramMessage,
+  onTelegramReply,
   VOICE_FALLBACK_REPLY,
 } from '../../agent/channels/telegram';
 import { activeChannel, sendTo } from '../../lib/club/channel';
@@ -351,5 +352,32 @@ describe('telegram delivery', () => {
 
     expect(payloads).toHaveLength(4);
     for (const payload of payloads) expect(payload.notify.recipient).toBe('42');
+  });
+});
+
+describe('onTelegramReply', () => {
+  // eve sends replies without parse_mode: Markdown bold would show raw `**`.
+  it('posts the reply without Markdown bold markers', async () => {
+    const post = vi.fn(async () => ({ id: '1' }));
+    const ctx = { channel: { telegram: { post } } } as unknown as Parameters<typeof onTelegramReply>[1];
+    const event = {
+      data: { kind: 'text', phase: 'reply', value: '**Boucle Principale — 18 km**\n🚰 Eau' },
+    } as unknown as Parameters<typeof onTelegramReply>[0];
+
+    await onTelegramReply(event, ctx);
+
+    expect(post).toHaveBeenCalledWith('Boucle Principale — 18 km\n🚰 Eau');
+  });
+
+  it('posts nothing for narration', async () => {
+    const post = vi.fn(async () => ({ id: '1' }));
+    const ctx = { channel: { telegram: { post } } } as unknown as Parameters<typeof onTelegramReply>[1];
+    const event = {
+      data: { kind: 'text', phase: 'narration', value: 'Je cherche la gare' },
+    } as unknown as Parameters<typeof onTelegramReply>[0];
+
+    await onTelegramReply(event, ctx);
+
+    expect(post).not.toHaveBeenCalled();
   });
 });
