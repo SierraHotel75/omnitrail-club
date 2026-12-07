@@ -50,7 +50,33 @@ export function isValidLoop(points: GpxPoint[], targetKm: number, actualKm: numb
   return gapM <= 300 && Math.abs(actualKm - targetKm) / targetKm <= 0.25;
 }
 
-// Lower is better: distance error plus the longest dry gap.
-export function scoreCandidate(targetKm: number, actualKm: number, dryKm: number): number {
-  return (10 * Math.abs(actualKm - targetKm)) / targetKm + dryKm;
+export type LoopCandidate = {
+  targetKm: number;
+  actualKm: number;
+  elevationGainM: number;
+  trailShare: number;
+  dryKm: number;
+};
+
+// Owner priority: distance band first, then D+, then trail share, dry km last.
+const DISTANCE_TOLERANCE = 0.1;
+const ELEVATION_TOLERANCE = 0.05;
+
+// True when `candidate` should replace `best`: a loop within ±10 % of the
+// target beats any other distance, then the most D+ wins (within 5 % counts
+// as a tie), then the most trails, then the shortest dry gap.
+export function betterCandidate(candidate: LoopCandidate, best: LoopCandidate): boolean {
+  const candidateError = Math.abs(candidate.actualKm - candidate.targetKm) / candidate.targetKm;
+  const bestError = Math.abs(best.actualKm - best.targetKm) / best.targetKm;
+
+  const candidateOnTarget = candidateError <= DISTANCE_TOLERANCE;
+  const bestOnTarget = bestError <= DISTANCE_TOLERANCE;
+  if (candidateOnTarget !== bestOnTarget) return candidateOnTarget;
+  if (!candidateOnTarget && candidateError !== bestError) return candidateError < bestError;
+
+  const gainReference = Math.max(candidate.elevationGainM, best.elevationGainM, 1);
+  const gainGap = Math.abs(candidate.elevationGainM - best.elevationGainM) / gainReference;
+  if (gainGap > ELEVATION_TOLERANCE) return candidate.elevationGainM > best.elevationGainM;
+  if (candidate.trailShare !== best.trailShare) return candidate.trailShare > best.trailShare;
+  return candidate.dryKm < best.dryKm;
 }

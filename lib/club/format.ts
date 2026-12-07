@@ -102,8 +102,10 @@ function formatLoop(loop: LoopPlan, waterDataUnavailable: boolean): string {
   const requested = offTarget
     ? ` (${decimal(loop.targetKm, Number.isInteger(loop.targetKm) ? 0 : 1)} km demandés)`
     : '';
+  const trails =
+    loop.trailShare === undefined ? '' : `, ${Math.round(loop.trailShare * 100)} % sentiers`;
   return [
-    `Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km${requested}, D+ ${Math.round(loop.elevationGainM)} m`,
+    `Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km${requested}, D+ ${Math.round(loop.elevationGainM)} m${trails}`,
     waterPointsLine(loop, waterDataUnavailable),
   ].join('\n');
 }

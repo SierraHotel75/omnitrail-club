@@ -29,7 +29,10 @@ function loopPoints(): GpxPoint[] {
 
 function plannerDeps(): PlannerDeps {
   return {
-    generateRoundTrip: (async () => loopPoints()) as unknown as PlannerDeps['generateRoundTrip'],
+    generateRoundTrip: (async () => ({
+      points: loopPoints(),
+      trailShare: 0,
+    })) as unknown as PlannerDeps['generateRoundTrip'],
     fetchPOIsAround: (async () => [
       {
         id: 'water-0',

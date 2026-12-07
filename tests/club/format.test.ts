@@ -111,6 +111,29 @@ describe('formatOutingPlan', () => {
     expect(message).not.toContain('demandés');
   });
 
+  it('shows the trail share on the loop line', () => {
+    const message = formatOutingPlan(
+      plan({
+        loops: [
+          loop('main', {
+            targetKm: 21.4,
+            actualKm: 21.4,
+            elevationGainM: 310,
+            trailShare: 0.78,
+          }),
+        ],
+      }),
+    );
+
+    expect(message).toContain('Boucle Principale — 21,4 km, D+ 310 m, 78 % sentiers');
+  });
+
+  it('omits the trail share for plans stored before it existed', () => {
+    const message = formatOutingPlan(plan({ loops: [loop('main')] }));
+
+    expect(message).not.toContain('% sentiers');
+  });
+
   it('writes water, food and water points in French', () => {
     const message = formatOutingPlan(plan());
 

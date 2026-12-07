@@ -42,13 +42,14 @@ describe('generateRoundTrip', () => {
 
     const body = JSON.parse(String(captured.current?.init.body));
     expect(body.options.round_trip).toEqual({ length: 12000, points: 3, seed: 2 });
+    expect(body.extra_info).toEqual(['waytype']);
     expect(body.coordinates).toEqual([[START.lon, START.lat]]);
   });
 
   it('maps GeoJSON coords to GpxPoint', async () => {
     const { fetchFn } = stubFetch(jsonResponse(fixture));
 
-    const points = await generateRoundTrip({
+    const { points, trailShare } = await generateRoundTrip({
       start: START,
       lengthKm: 12,
       seed: 1,
@@ -63,6 +64,42 @@ describe('generateRoundTrip', () => {
       lon: coords[coords.length - 1][0],
       ele: coords[coords.length - 1][2],
     });
+    // The fixture has no extras: no known trail distance.
+    expect(trailShare).toBe(0);
+  });
+
+  it('reads the trail share from the waytype summary', async () => {
+    const withTrails = {
+      ...fixture,
+      features: [
+        {
+          ...fixture.features[0],
+          properties: {
+            extras: {
+              waytype: {
+                summary: [
+                  { value: 3, distance: 4000, amount: 40 }, // Road
+                  { value: 4, distance: 2500, amount: 25 }, // Path
+                  { value: 5, distance: 2000, amount: 20 }, // Track
+                  { value: 7, distance: 1500, amount: 15 }, // Footway
+                ],
+              },
+            },
+          },
+        },
+      ],
+    };
+    const { fetchFn } = stubFetch(jsonResponse(withTrails));
+
+    const { trailShare } = await generateRoundTrip({
+      start: START,
+      lengthKm: 12,
+      seed: 1,
+      apiKey: 'test-key',
+      fetchFn,
+    });
+
+    expect(trailShare).toBeCloseTo(0.6);
   });
 
   it('throws ClubError code ORS_HTTP on non-2xx', async () => {

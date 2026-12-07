@@ -24,6 +24,7 @@ function loop(): LoopPlan {
     targetKm: 10,
     actualKm: 10.2,
     elevationGainM: 120,
+    trailShare: 0.78,
     waterPoints: [{ name: 'Fontaine <X>', kmFromStart: 3.4 }],
     longestDryKm: 4.2,
     gpx,
@@ -163,6 +164,7 @@ describe('renderOutingPage', () => {
 
     expect(html).toContain('Easy');
     expect(html).toContain('10,2 km');
+    expect(html).toContain('D+ 120 m · 78 % sentiers');
     expect(html).toContain('~1 h 16');
     expect(html).toContain('Boucle Principale');
     expect(html).toContain('href="plan-1/gpx/main"');
@@ -174,6 +176,13 @@ describe('renderOutingPage', () => {
     expect(html).toContain('6 h 35');
     expect(html).toContain('16 h 05');
     expect(html).toContain('17 h 15');
+  });
+
+  it('omits the trail share for plans stored before it existed', () => {
+    const { trailShare: _stored, ...storedLoop } = loop();
+    const html = renderOutingPage(plan({ loops: [storedLoop] }), { returns: [] });
+
+    expect(html).not.toContain('% sentiers');
   });
 
   it('shows the transit note when trains are unavailable', () => {

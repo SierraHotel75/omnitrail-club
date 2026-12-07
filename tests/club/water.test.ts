@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isValidLoop,
   longestDryKm,
-  scoreCandidate,
+  betterCandidate,
   waterPointsAlong,
 } from '../../lib/club/water';
 import { parseGpxContent } from '../../lib/omnitrail/gpxParser';
@@ -80,8 +80,45 @@ describe('isValidLoop', () => {
   });
 });
 
-describe('scoreCandidate', () => {
-  it('combines distance error and longest dry gap', () => {
-    expect(scoreCandidate(10, 11, 3)).toBe(4);
+describe('betterCandidate', () => {
+  const base = {
+    targetKm: 20,
+    actualKm: 20,
+    elevationGainM: 300,
+    trailShare: 0.4,
+    dryKm: 5,
+  };
+
+  it('prefers more D+ over trail share at the same distance', () => {
+    expect(betterCandidate({ ...base, elevationGainM: 400, trailShare: 0.1 }, base)).toBe(true);
+    expect(betterCandidate({ ...base, elevationGainM: 200, trailShare: 0.9 }, base)).toBe(false);
+  });
+
+  it('treats D+ within 5 % as a tie, then prefers the trail-heavy loop', () => {
+    expect(
+      betterCandidate(
+        { ...base, elevationGainM: 312, trailShare: 0.2 },
+        { ...base, elevationGainM: 300, trailShare: 0.8 },
+      ),
+    ).toBe(false);
+  });
+
+  it('prefers a loop within 10 % of the target whatever its D+', () => {
+    expect(
+      betterCandidate(
+        { ...base, actualKm: 20, elevationGainM: 100 },
+        { ...base, actualKm: 23, elevationGainM: 900 },
+      ),
+    ).toBe(true);
+    expect(
+      betterCandidate(
+        { ...base, actualKm: 23, elevationGainM: 900 },
+        { ...base, actualKm: 20, elevationGainM: 100 },
+      ),
+    ).toBe(false);
+  });
+
+  it('falls back to the longest dry gap as the last tiebreak', () => {
+    expect(betterCandidate({ ...base, dryKm: 3 }, { ...base, dryKm: 6 })).toBe(true);
   });
 });

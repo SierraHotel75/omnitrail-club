@@ -7,13 +7,20 @@ import { generateRoundTrip } from './ors';
 import { LOOP_OF, groupDurationHours } from './pace';
 import { computeSupplies } from './supplies';
 import { ClubError, type GroupId, type LatLon, type LoopId } from './types';
-import { isValidLoop, longestDryKm, scoreCandidate, waterPointsAlong } from './water';
+import {
+  betterCandidate,
+  isValidLoop,
+  longestDryKm,
+  type LoopCandidate,
+  waterPointsAlong,
+} from './water';
 
 export type LoopPlan = {
   loop: LoopId;
   targetKm: number;
   actualKm: number;
   elevationGainM: number;
+  trailShare?: number; // 0..1; absent on plans stored before trail scoring
   waterPoints: { name: string; kmFromStart: number }[];
   longestDryKm: number;
   gpx: string;
@@ -56,7 +63,7 @@ const LOOP_LABEL_FR: Record<LoopId, string> = {
   discovery: 'découverte',
   main: 'principale',
 };
-const SEEDS = [1, 2, 3];
+const SEEDS = [1, 2, 3, 4, 5, 6];
 const MIN_DISTANCE_KM = 3;
 const MAX_DISTANCE_KM = 60;
 const WATER_RADIUS_M = 200;
@@ -125,28 +132,27 @@ async function planLoop(
   deps: PlannerDeps,
 ): Promise<LoopPlan> {
   let best:
-    | {
+    | (LoopCandidate & {
         seed: number;
         points: GpxPoint[];
-        actualKm: number;
-        elevationGainM: number;
         water: { name: string; kmFromStart: number }[];
-        dryKm: number;
-        score: number;
-      }
+      })
     | undefined;
 
   // Seeds run sequentially because ORS rate-limits bursts of calls.
   for (const seed of SEEDS) {
     let points: GpxPoint[];
     let stats: ReturnType<typeof analyzeTrack>;
+    let trailShare: number;
     try {
-      points = await deps.generateRoundTrip({
+      const roundTrip = await deps.generateRoundTrip({
         start: { lat: station.lat, lon: station.lon },
         lengthKm: targetKm,
         seed,
         apiKey: deps.orsApiKey,
       });
+      points = roundTrip.points;
+      trailShare = roundTrip.trailShare;
       stats = analyzeTrack(points, defaultRunnerProfile);
     } catch {
       // Any failure (ClubError, network TypeError) drops the candidate.
@@ -161,20 +167,23 @@ async function planLoop(
       actualKm,
       water.map((point) => point.kmFromStart),
     );
-    const score = scoreCandidate(targetKm, actualKm, dryKm);
+    const candidate: LoopCandidate = {
+      targetKm,
+      actualKm,
+      elevationGainM: stats.totalElevationGain,
+      trailShare,
+      dryKm,
+    };
 
-    if (!best || score < best.score) {
+    if (!best || betterCandidate(candidate, best)) {
       best = {
+        ...candidate,
         seed,
         points,
-        actualKm,
-        elevationGainM: stats.totalElevationGain,
         water: water.map((point) => ({
           name: point.station.name,
           kmFromStart: point.kmFromStart,
         })),
-        dryKm,
-        score,
       };
     }
   }
@@ -191,6 +200,7 @@ async function planLoop(
     targetKm,
     actualKm: best.actualKm,
     elevationGainM: best.elevationGainM,
+    trailShare: best.trailShare,
     waterPoints: best.water,
     longestDryKm: best.dryKm,
     gpx: exportGpx(best.points, `${station.name} - ${loop}`),

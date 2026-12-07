@@ -76,8 +76,10 @@ const journey: JourneyCheck = {
 
 function makeDeps(): ClubDeps {
   const planner: PlannerDeps = {
-    generateRoundTrip: (async ({ seed }: { seed: number }) =>
-      loopFor(seed)) as unknown as PlannerDeps['generateRoundTrip'],
+    generateRoundTrip: (async ({ seed }: { seed: number }) => ({
+      points: loopFor(seed),
+      trailShare: 0,
+    })) as unknown as PlannerDeps['generateRoundTrip'],
     fetchPOIsAround: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIsAround'],
     fetchWeather: (async () => [
       { timestampSec: 1_800_000_000, temperatureC: 15, isRaining: false },

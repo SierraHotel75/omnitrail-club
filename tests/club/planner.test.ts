@@ -28,14 +28,19 @@ function elevationAt(index: number, gainM: number): number {
   return (gainM * (index - 10)) / (last - 20);
 }
 
-// Seed 2 lands on the target; seeds 1 and 3 are 20 % off and still valid.
-function loopAt(lengthKm: number, gainM: number, seed = 2): GpxPoint[] {
-  const factor = (lengthKm / baseKm) * (seed === 1 ? 1.2 : seed === 2 ? 1 : 0.8);
+// The fixture track scaled by `factor`, with a controlled elevation profile.
+function loopSized(factor: number, gainM: number): GpxPoint[] {
   return fixturePoints.map((point, index) => ({
     lat: station.lat + (point.lat - fixturePoints[0].lat) * factor,
     lon: station.lon + (point.lon - fixturePoints[0].lon) * factor,
     ele: elevationAt(index, gainM),
   }));
+}
+
+// Seed 2 lands on the target; seeds 1 and 3 are 20 % off and still valid.
+function loopAt(lengthKm: number, gainM: number, seed = 2): GpxPoint[] {
+  const factor = (lengthKm / baseKm) * (seed === 1 ? 1.2 : seed === 2 ? 1 : 0.8);
+  return loopSized(factor, gainM);
 }
 
 function waterStations(): AidStation[] {
@@ -56,8 +61,10 @@ function waterStations(): AidStation[] {
 
 function makeDeps(overrides: Partial<PlannerDeps> = {}): PlannerDeps {
   return {
-    generateRoundTrip: (async ({ lengthKm, seed }: { lengthKm: number; seed: number }) =>
-      loopAt(lengthKm, lengthKm < 15 ? 300 : 600, seed)) as unknown as PlannerDeps['generateRoundTrip'],
+    generateRoundTrip: (async ({ lengthKm, seed }: { lengthKm: number; seed: number }) => ({
+      points: loopAt(lengthKm, lengthKm < 15 ? 300 : 600, seed),
+      trailShare: 0,
+    })) as unknown as PlannerDeps['generateRoundTrip'],
     fetchPOIsAround: (async () => waterStations()) as unknown as PlannerDeps['fetchPOIsAround'],
     fetchWeather: (async () => [
       { timestampSec: 1_800_000_000, temperatureC: 18, isRaining: false },
@@ -115,11 +122,69 @@ describe('planOuting', () => {
     }
   });
 
+  it('keeps the candidate with more D+ at the same distance', async () => {
+    const generateRoundTrip = vi.fn(
+      async ({ seed }: { seed: number }) => ({
+        points: loopSized(1, seed === 1 ? 200 : 500),
+        trailShare: 0,
+      }),
+    );
+    const deps = makeDeps({
+      generateRoundTrip: generateRoundTrip as unknown as PlannerDeps['generateRoundTrip'],
+    });
+
+    const plan = await planOuting(
+      { station, date: FUTURE_DATE, loopsKm: { main: baseKm } },
+      deps,
+    );
+
+    expect(plan.loops[0].elevationGainM).toBeGreaterThan(450);
+  });
+
+  it('keeps the trail-heavy loop when D+ is equal', async () => {
+    const generateRoundTrip = vi.fn(
+      async ({ seed }: { seed: number }) => ({
+        points: loopSized(1, 300),
+        trailShare: seed === 1 ? 0.1 : 0.8,
+      }),
+    );
+    const deps = makeDeps({
+      generateRoundTrip: generateRoundTrip as unknown as PlannerDeps['generateRoundTrip'],
+    });
+
+    const plan = await planOuting(
+      { station, date: FUTURE_DATE, loopsKm: { main: baseKm } },
+      deps,
+    );
+
+    expect(plan.loops[0].trailShare).toBeCloseTo(0.8);
+  });
+
+  it('prefers a loop within 10 % of the distance over a hilly one', async () => {
+    const generateRoundTrip = vi.fn(
+      async ({ seed }: { seed: number }) =>
+        seed === 1
+          ? { points: loopSized(1.15, 900), trailShare: 0.9 }
+          : { points: loopSized(1, 100), trailShare: 0.1 },
+    );
+    const deps = makeDeps({
+      generateRoundTrip: generateRoundTrip as unknown as PlannerDeps['generateRoundTrip'],
+    });
+
+    const plan = await planOuting(
+      { station, date: FUTURE_DATE, loopsKm: { main: baseKm } },
+      deps,
+    );
+
+    expect(plan.loops[0].actualKm).toBeCloseTo(baseKm, 1);
+    expect(plan.loops[0].elevationGainM).toBeLessThan(200);
+  });
+
   it('keeps surviving candidates when one seed fails', async () => {
     const generateRoundTrip = vi.fn(
       async ({ lengthKm, seed }: { lengthKm: number; seed: number }) => {
         if (seed === 1) throw new ClubError('ORS_HTTP', 'Erreur réseau simulée.');
-        return loopAt(lengthKm, 600, seed);
+        return { points: loopAt(lengthKm, 600, seed), trailShare: 0 };
       },
     );
     const deps = makeDeps({
@@ -139,7 +204,7 @@ describe('planOuting', () => {
     const generateRoundTrip = vi.fn(
       async ({ lengthKm, seed }: { lengthKm: number; seed: number }) => {
         if (seed === 1) throw new TypeError('fetch failed');
-        return loopAt(lengthKm, 600, seed);
+        return { points: loopAt(lengthKm, 600, seed), trailShare: 0 };
       },
     );
     const deps = makeDeps({
@@ -196,8 +261,10 @@ describe('planOuting', () => {
     // Exact target loops: this test checks pacing, not seed scoring.
     const fetchPOIsAround = vi.fn(async () => []);
     const deps = makeDeps({
-      generateRoundTrip: (async ({ lengthKm }: { lengthKm: number }) =>
-        loopAt(lengthKm, lengthKm < 15 ? 300 : 600, 2)) as unknown as PlannerDeps['generateRoundTrip'],
+      generateRoundTrip: (async ({ lengthKm }: { lengthKm: number }) => ({
+        points: loopAt(lengthKm, lengthKm < 15 ? 300 : 600, 2),
+        trailShare: 0,
+      })) as unknown as PlannerDeps['generateRoundTrip'],
       fetchPOIsAround: fetchPOIsAround as unknown as PlannerDeps['fetchPOIsAround'],
     });
     const plan = await planOuting(

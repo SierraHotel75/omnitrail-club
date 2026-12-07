@@ -424,10 +424,12 @@ function renderLoops(plan: OutingPlan): string {
     .map((loop) => {
       // The page URL has no trailing slash, so the relative link must repeat the id.
       const download = `${encodeURIComponent(plan.id)}/gpx/${encodeURIComponent(loop.loop)}`;
+      const trails =
+        loop.trailShare === undefined ? '' : ` · ${Math.round(loop.trailShare * 100)} % sentiers`;
       return `<div class="loop">
 <div class="loop-head">
 <h3>Boucle ${escapeHtml(LOOP_LABEL[loop.loop])}</h3>
-<span class="muted">${escapeHtml(decimal(loop.actualKm))} km · D+ ${escapeHtml(String(Math.round(loop.elevationGainM)))} m</span>
+<span class="muted">${escapeHtml(decimal(loop.actualKm))} km · D+ ${escapeHtml(String(Math.round(loop.elevationGainM)))} m${escapeHtml(trails)}</span>
 </div>
 <p class="muted">${escapeHtml(waterSummary(loop, plan.waterDataUnavailable === true))}</p>
 <a class="button" href="${download}" download="omnitrail-${escapeHtml(loop.loop)}.gpx">Télécharger le GPX</a>
