@@ -23,7 +23,9 @@ export default defineTool({
   }),
   approval: {
     request: always(),
-    prompt: () => `Envoyer cette alerte à ${getSubscribers().length} membres ?`,
+    // The organizer approves the text itself, not only the recipient count.
+    prompt: ({ input }) =>
+      `Envoyer cette alerte à ${getSubscribers().length} membres ?\n\n« ${input.text} »`,
   },
   async execute({ planId, text }, ctx) {
     await requirePlan(planId);

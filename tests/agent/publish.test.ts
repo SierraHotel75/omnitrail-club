@@ -249,6 +249,12 @@ describe('send_alert tool', () => {
     expect(prompt).toContain('Envoyer cette alerte à 2 membres');
   });
 
+  it('shows the exact alert text in the approval prompt', () => {
+    const prompt = approvalPrompt(sendAlertTool, { planId: 'plan-1', text: 'Train supprimé.' });
+
+    expect(prompt).toContain('« Train supprimé. »');
+  });
+
   it('sends the exact alert text to every subscriber', async () => {
     const sender = vi.fn();
     setSenderForTests(sender);
