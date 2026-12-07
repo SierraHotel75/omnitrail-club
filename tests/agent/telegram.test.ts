@@ -21,9 +21,12 @@ import {
 import type { GroupId } from '../../lib/club/types';
 
 const voice = vi.hoisted(() => ({ transcribeTelegramVoice: vi.fn() }));
-const events = vi.hoisted(() => ({ interactions: vi.fn(() => [] as unknown[]) }));
+const events = vi.hoisted(() => ({
+  calls: vi.fn((_view: unknown, _filter?: { name?: string }) => [] as unknown[]),
+  interactions: vi.fn((_view?: unknown) => [] as unknown[]),
+}));
 
-vi.mock('eve/events', () => ({ interactions: events.interactions }));
+vi.mock('eve/events', () => ({ calls: events.calls, interactions: events.interactions }));
 
 vi.mock('../../lib/club/voice', () => ({
   transcribeTelegramVoice: voice.transcribeTelegramVoice,
@@ -42,6 +45,10 @@ beforeEach(() => {
   previousEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
   for (const key of ENV_KEYS) delete process.env[key];
   voice.transcribeTelegramVoice.mockReset();
+  events.calls.mockReset();
+  events.calls.mockReturnValue([]);
+  events.interactions.mockReset();
+  events.interactions.mockReturnValue([]);
   resetPacerStateForTests();
 });
 
@@ -427,5 +434,116 @@ describe('onTelegramReply', () => {
     const { post, reply } = afterDeny('accepted');
     await reply('p1');
     expect(post).toHaveBeenCalledWith('Les pacers ne sont pas disponibles.');
+  });
+});
+
+describe('onTelegramReply transit message', () => {
+  const TRANSIT_MESSAGE =
+    '🚆 Aller : arrivée 9 h 00 (départ 8 h 30)\n' +
+    'Montées possibles (quai affiché en gare) :\n' +
+    '• **Paris Gare de Lyon** — 8 h 45';
+  const PLAIN_TRANSIT = TRANSIT_MESSAGE.replace(/\*\*/gu, '');
+
+  function transitCall(output: unknown = { message: TRANSIT_MESSAGE }) {
+    return { callId: 'c1', name: 'check_transit', output, state: 'settled' };
+  }
+
+  function planCall() {
+    return { callId: 'c2', name: 'plan_outing', output: {}, state: 'settled' };
+  }
+
+  // Only the name filter matters in the mock: eve itself filters by turn.
+  function givenCalls(byName: Record<string, unknown[]> = {}) {
+    events.calls.mockImplementation((_view, filter) =>
+      filter?.name ? (byName[filter.name] ?? []) : Object.values(byName).flat(),
+    );
+  }
+
+  function replyContext() {
+    const post = vi.fn(async () => ({ id: '1' }));
+    const state: Record<string, unknown> = {};
+    const ctx = {
+      channel: { telegram: { post }, state },
+      view: {},
+    } as unknown as Parameters<typeof onTelegramReply>[1];
+    const reply = (value: string, turnId = 't1') =>
+      onTelegramReply(
+        {
+          data: { partId: 'p1', kind: 'text', phase: 'reply', value },
+          scope: { turnId },
+        } as unknown as Parameters<typeof onTelegramReply>[0],
+        ctx,
+      );
+    return { post, reply };
+  }
+
+  // The model drops the "Montées possibles" line when it rewords the tool
+  // result, so the channel posts the tool's ready-made message itself.
+  it('posts the check_transit message instead of the model text', async () => {
+    givenCalls({ check_transit: [transitCall()] });
+    const { post, reply } = replyContext();
+
+    await reply('Le train part à 8 h 30 et arrive à 9 h 00.');
+
+    expect(post).toHaveBeenCalledWith(PLAIN_TRANSIT);
+  });
+
+  it('posts the check_transit message once per turn', async () => {
+    givenCalls({ check_transit: [transitCall()] });
+    const { post, reply } = replyContext();
+
+    await reply('Un premier texte.');
+    await reply('Un second texte.');
+
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the model text when the turn also planned an outing', async () => {
+    givenCalls({ check_transit: [transitCall()], plan_outing: [planCall()] });
+    const { post, reply } = replyContext();
+
+    await reply('Voici le plan de la sortie.');
+
+    expect(post).toHaveBeenCalledWith('Voici le plan de la sortie.');
+  });
+
+  it('keeps the model text when no tool call was made', async () => {
+    givenCalls();
+    const { post, reply } = replyContext();
+
+    await reply('Voici le plan de la sortie.');
+
+    expect(post).toHaveBeenCalledWith('Voici le plan de la sortie.');
+  });
+
+  it('keeps the model text when the call output has no message', async () => {
+    givenCalls({ check_transit: [transitCall({ status: 'no_journey' })] });
+    const { post, reply } = replyContext();
+
+    await reply('Aucun train ne convient.');
+
+    expect(post).toHaveBeenCalledWith('Aucun train ne convient.');
+  });
+
+  it('uses the last check_transit message', async () => {
+    givenCalls({
+      check_transit: [transitCall({ message: 'Premier' }), transitCall({ message: 'Dernier' })],
+    });
+    const { post, reply } = replyContext();
+
+    await reply('Je récapitule.');
+
+    expect(post).toHaveBeenCalledWith('Dernier');
+  });
+
+  it('answers a Deny with the fixed sentence even after check_transit', async () => {
+    givenCalls({ check_transit: [transitCall()] });
+    events.interactions.mockReturnValue([{ interactionId: 'i1', outcome: 'declined' }]);
+    const { post, reply } = replyContext();
+
+    await reply('Le train part à 8 h 30 et arrive à 9 h 00.');
+
+    expect(post).toHaveBeenCalledWith(DECLINED_REPLY);
+    expect(post).not.toHaveBeenCalledWith(PLAIN_TRANSIT);
   });
 });

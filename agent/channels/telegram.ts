@@ -6,7 +6,7 @@ import {
   type TelegramInboundResult,
   type TelegramMessage,
 } from 'eve/channels/telegram';
-import { interactions } from 'eve/events';
+import { calls, interactions } from 'eve/events';
 import { recordPacerReply } from '../../lib/club/pacers';
 import { findPendingRequestFor } from '../../lib/club/store';
 import { isOrganizer, organizerId } from '../../lib/club/subscribers';
@@ -154,7 +154,25 @@ export async function onTelegramMessage(
 // this reply answers the Deny: post the fixed sentence once, and drop the
 // model's other replies of that turn. `answeredDeny` lives in the channel
 // state, which eve saves with the step.
-type DenyMark = { answeredDeny?: { interactionId: string; turnId?: string } };
+// Same reason for check_transit: told to relay `message` verbatim, the model
+// rewrites it and drops the boarding line. Post the tool's message instead,
+// once per turn, unless the turn also planned an outing.
+type ReplyMark = {
+  answeredDeny?: { interactionId: string; turnId?: string };
+  answeredTransit?: { turnId?: string };
+};
+
+// eve sends replies without parse_mode, so Markdown bold would show raw `**`
+// even when the model is told to write plain text.
+function plainText(value: string): string {
+  return value.replace(/\*\*(.+?)\*\*/gsu, '$1');
+}
+
+function transitMessageOf(output: unknown): string | null {
+  if (typeof output !== 'object' || output === null) return null;
+  const message = (output as { message?: unknown }).message;
+  return typeof message === 'string' && message.length > 0 ? message : null;
+}
 
 export const onTelegramReply: NonNullable<TelegramChannelEvents['content.completed']> = async (
   { data, scope },
@@ -163,7 +181,7 @@ export const onTelegramReply: NonNullable<TelegramChannelEvents['content.complet
   if (data.kind !== 'text' || data.phase !== 'reply') return;
   if (typeof data.value !== 'string' || data.value.length === 0) return;
 
-  const state = channel.state as DenyMark;
+  const state = channel.state as ReplyMark;
   const last = interactions(view).at(-1);
   if (last?.outcome === 'declined') {
     const mark = state.answeredDeny;
@@ -174,7 +192,24 @@ export const onTelegramReply: NonNullable<TelegramChannelEvents['content.complet
     }
     if (mark.turnId === scope?.turnId) return;
   }
-  await channel.telegram.post(data.value.replace(/\*\*(.+?)\*\*/gsu, '$1'));
+
+  const turnId = scope?.turnId;
+  // Without a turn id the filter would match the whole session.
+  const planned = !turnId || calls(view, { name: 'plan_outing', turnId }).length > 0;
+  const transitMessage = planned
+    ? null
+    : calls(view, { name: 'check_transit', turnId })
+        .map((call) => transitMessageOf(call.output))
+        .filter((message): message is string => message !== null)
+        .at(-1);
+  if (transitMessage) {
+    if (state.answeredTransit?.turnId === turnId) return;
+    state.answeredTransit = { turnId };
+    await channel.telegram.post(plainText(transitMessage));
+    return;
+  }
+
+  await channel.telegram.post(plainText(data.value));
 };
 
 const telegram = telegramChannel({
