@@ -115,6 +115,37 @@ describe('renderOutingPage', () => {
     expect(html).toContain('&lt;b&gt;orage&lt;/b&gt;');
   });
 
+  it('shows OpenStreetMap water point names on the map as text, never as HTML', () => {
+    const attack = '<img src=x onerror=alert(1)>';
+    const withWater = { ...loop(), waterPoints: [{ name: attack, kmFromStart: 0.1 }] };
+    const html = renderOutingPage(plan({ loops: [withWater] }), { returns: [] });
+    const data = html.match(/id="loop-data">([\s\S]*?)<\/script>/)![1];
+    const script = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)![1];
+
+    const popups: unknown[] = [];
+    const layer = {
+      bindPopup(content: unknown) {
+        popups.push(content);
+        return layer;
+      },
+      addTo: () => layer,
+    };
+    const L = {
+      map: () => ({ fitBounds() {}, setView() {} }),
+      tileLayer: () => layer,
+      polyline: () => layer,
+      circleMarker: () => layer,
+    };
+    const document = {
+      getElementById: () => ({ textContent: data }),
+      createElement: () => ({ textContent: '' }),
+    };
+    new Function('window', 'L', 'document', script)({ L }, L, document);
+
+    expect(popups).toContainEqual({ textContent: `Point d'eau : ${attack}` });
+    expect(popups.filter((content) => typeof content === 'string' && content.includes(attack))).toEqual([]);
+  });
+
   it('renders groups, loops, GPX links, map and analytics', () => {
     const html = renderOutingPage(plan(), {
       outbound: {

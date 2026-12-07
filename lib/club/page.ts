@@ -279,6 +279,12 @@ const MAP_SCRIPT = `
     attribution: "&copy; OpenStreetMap"
   }).addTo(map);
   var bounds = [];
+  // OpenStreetMap names are untrusted: Leaflet renders a string popup as HTML.
+  function text(value) {
+    var node = document.createElement("span");
+    node.textContent = value;
+    return node;
+  }
   loops.forEach(function (loop) {
     if (loop.points.length > 0) {
       L.polyline(loop.points, { color: loop.color, weight: 4, opacity: 0.85 })
@@ -289,7 +295,7 @@ const MAP_SCRIPT = `
     loop.water.forEach(function (point) {
       L.circleMarker([point[0], point[1]], {
         radius: 5, color: "#1d4ed8", fillColor: "#3b82f6", fillOpacity: 0.9
-      }).bindPopup("Point d'eau : " + point[2]).addTo(map);
+      }).bindPopup(text("Point d'eau : " + point[2])).addTo(map);
     });
   });
   if (bounds.length > 0) map.fitBounds(bounds, { padding: [16, 16] });
