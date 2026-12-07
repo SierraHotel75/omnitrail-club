@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatOutingPlan, formatTransitAlert } from '../../lib/club/format';
+import { formatOutingPlan, formatTransitAlert, formatTransitCheck } from '../../lib/club/format';
 import { LOOP_OF } from '../../lib/club/pace';
 import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import type { GroupId, LoopId } from '../../lib/club/types';
@@ -150,6 +150,59 @@ describe('formatOutingPlan', () => {
     expect(message.length).toBeLessThanOrEqual(4096);
     expect(message).toContain('… et');
     expect(message).toContain('autres');
+  });
+});
+
+describe('formatTransitCheck', () => {
+  it('writes the outbound train, the boarding stops and the return trains', () => {
+    const message = formatTransitCheck(
+      {
+        status: 'ok',
+        departure: '2026-12-13T06:30',
+        arrival: '2026-12-13T07:35',
+        disruptions: [],
+        boardings: [
+          { stationName: 'Paris Gare du Nord', departure: '06:30:00' },
+          { stationName: 'Gare A', departure: '06:50:00' },
+        ],
+      },
+      [
+        { departure: '2026-12-13T17:00', arrival: '2026-12-13T17:35' },
+        { departure: '2026-12-13T17:40', arrival: '2026-12-13T18:15' },
+      ],
+    );
+
+    expect(message).toContain('🚆 *Aller* : arrivée 7 h 35 (départ 6 h 30)');
+    expect(message).toContain('Montées possibles (quai affiché en gare) :');
+    expect(message).toContain('• Paris Gare du Nord — 6 h 30');
+    expect(message).toContain('• Gare A — 6 h 50');
+    expect(message).toContain('🔁 *Retour* : 17 h 00 → 17 h 35, 17 h 40 → 18 h 15');
+    expect(message).not.toContain('**');
+  });
+
+  it('says no direct train arrives in time for no_journey', () => {
+    const message = formatTransitCheck({
+      status: 'no_journey',
+      disruptions: [],
+      boardings: [],
+    });
+
+    expect(message).toBe("🚆 Aucun train direct n'arrive à temps pour cette sortie.");
+  });
+
+  it('says no direct return train when the list is empty', () => {
+    const message = formatTransitCheck(
+      {
+        status: 'ok',
+        departure: '2026-12-13T06:30',
+        arrival: '2026-12-13T07:35',
+        disruptions: [],
+        boardings: [],
+      },
+      [],
+    );
+
+    expect(message).toContain("🔁 *Retour* : aucun train direct après l'heure demandée");
   });
 });
 

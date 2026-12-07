@@ -1,5 +1,5 @@
 import type { GroupPace, LoopPlan, OutingPlan } from './planner';
-import type { JourneyCheck } from './transit';
+import type { JourneyCheck, ReturnTrain } from './transit';
 import type { GroupId, LoopId } from './types';
 
 const LOOP_LABEL: Record<LoopId, string> = {
@@ -135,6 +135,46 @@ export function formatOutingPlan(plan: OutingPlan, pageUrl?: string | null): str
     ...plan.groups.map(formatGroup),
   ];
   return clampToWhatsApp([lines.join('\n'), ...blocks].join('\n\n'));
+}
+
+// Boarding times come as HH:MM:SS; the club writes them as "6 h 30".
+function clockTime(value: string): string {
+  return formatFinishTime(value.slice(0, 5));
+}
+
+// Transit result as a ready-made WhatsApp message, relayed as-is by the bot.
+export function formatTransitCheck(check: JourneyCheck, returns?: ReturnTrain[]): string {
+  const lines: string[] = [];
+
+  if (check.status === 'no_journey') {
+    lines.push("🚆 Aucun train direct n'arrive à temps pour cette sortie.");
+  } else {
+    const times =
+      check.departure && check.arrival
+        ? `arrivée ${formatTime(check.arrival)} (départ ${formatTime(check.departure)})`
+        : 'trajet confirmé';
+    lines.push(`🚆 *Aller* : ${times}`);
+
+    if (check.boardings.length > 0) {
+      lines.push('Montées possibles (quai affiché en gare) :');
+      for (const boarding of check.boardings) {
+        lines.push(`• ${boarding.stationName} — ${clockTime(boarding.departure)}`);
+      }
+    }
+    for (const disruption of check.disruptions) lines.push(`⚠️ ${disruption}`);
+  }
+
+  if (returns) {
+    const list =
+      returns.length > 0
+        ? returns
+            .map((train) => `${formatTime(train.departure)} → ${formatTime(train.arrival)}`)
+            .join(', ')
+        : "aucun train direct après l'heure demandée";
+    lines.push(`🔁 *Retour* : ${list}`);
+  }
+
+  return clampToWhatsApp(lines.join('\n'));
 }
 
 // Short transit alert about the train to the outing start.
