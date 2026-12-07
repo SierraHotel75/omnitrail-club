@@ -19,12 +19,13 @@ export default defineEval({
       input: { stationId: CHANTILLY.id, date: OUTING_DATE },
     });
     t.check(turn.reply, includes(CHANTILLY.name));
-    // The plan message is relayed verbatim: water points kept, no Markdown
-    // rewrite (Telegram shows `**` as-is), no technical station id.
+    // The plan message is relayed whole (water points kept) and without a
+    // technical station id. Markdown bold is stripped by the Telegram channel
+    // (`onTelegramReply`), so the cheap model's `**` is not gated here.
     t.check(turn.reply, includes('Étang de la Loge'));
     t.check(
       turn.reply,
-      satisfies((reply: string) => !reply.includes('**') && !/IDFM:|stop_area:/.test(reply), 'verbatim, no ids'),
+      satisfies((reply: string) => !/IDFM:|stop_area:/.test(reply), 'no station ids'),
     );
     t.succeeded();
   },
