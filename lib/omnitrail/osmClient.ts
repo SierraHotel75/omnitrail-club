@@ -113,7 +113,7 @@ function toAidStation(element: OverpassElement, distanceM: number): AidStation |
 async function executeOverpassQuery(
   query: string, 
   onProgress?: (message: string, type: 'info' | 'error' | 'success') => void
-): Promise<Response> {
+): Promise<OverpassResponse> {
   const reqInit = (signal: AbortSignal) => ({
     method: 'POST',
     headers: {
@@ -126,35 +126,50 @@ async function executeOverpassQuery(
   });
 
   const servers = [
-    { name: 'Serveur OSM Principal (LZ4)', url: 'https://lz4.overpass-api.de/api/interpreter' },
-    { name: 'Serveur OSM Secondaire', url: 'https://overpass-api.de/api/interpreter' },
-    { name: 'Serveur OSM Kumi Systems', url: 'https://overpass.kumi.systems/api/interpreter' }
+    { name: 'Serveur OSM Principal', url: 'https://overpass-api.de/api/interpreter' },
+    { name: 'Serveur Miroir Mail.ru', url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter' },
+    { name: 'Serveur OSM Kumi Systems', url: 'https://overpass.kumi.systems/api/interpreter' },
+    { name: 'Serveur OSM Private.coffee', url: 'https://overpass.private.coffee/api/interpreter' }
   ];
 
   let lastError: any = null;
 
   for (const server of servers) {
     const controller = new AbortController();
-    const timeoutMs = 15000; // 15 s: Overpass routinely needs more than a few seconds
+    const timeoutMs = 20000; // 20 s: the mirrors can be slow, Overpass needs more than a few seconds
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     
     onProgress?.(`Overpass : essai de connexion sur ${server.name}...`, 'info');
     try {
       const response = await fetch(server.url, reqInit(controller.signal));
-      clearTimeout(timeoutId);
-      if (response.ok) {
-        onProgress?.(`Overpass : Réponse reçue avec succès depuis ${server.name}.`, 'success');
-        return response;
-      } else {
+      if (!response.ok) {
         onProgress?.(`Overpass : ${server.name} a retourné une erreur (Status: ${response.status}).`, 'error');
         lastError = new Error(`Status: ${response.status}`);
+        continue;
       }
+
+      // A 200 with an error page (HTML) is not a success: Overpass mirrors
+      // sometimes answer "Error: runtime error ..." instead of JSON.
+      const raw = await response.text();
+      let data: OverpassResponse;
+      try {
+        data = JSON.parse(raw) as OverpassResponse;
+      } catch {
+        throw new Error('réponse non JSON (page d\'erreur du serveur)');
+      }
+      if (!Array.isArray(data?.elements)) {
+        throw new Error('réponse JSON sans tableau « elements »');
+      }
+
+      onProgress?.(`Overpass : Réponse reçue avec succès depuis ${server.name}.`, 'success');
+      return data;
     } catch (err: any) {
-      clearTimeout(timeoutId);
       const isTimeout = err.name === 'AbortError';
       const errMsg = isTimeout ? `Délai d'attente dépassé (timeout ${timeoutMs / 1000}s)` : (err.message || err);
       onProgress?.(`Overpass : Échec sur ${server.name} (${errMsg}).`, 'error');
       lastError = err;
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -202,15 +217,14 @@ export async function fetchPOIs(
     // 2. Build Overpass QL Query
     const query = buildPoiQuery(bbox);
 
-    let response: Response;
+    let data: OverpassResponse;
     try {
-      response = await executeOverpassQuery(query);
+      data = await executeOverpassQuery(query);
     } catch (err: any) {
       onProgress?.(`[Tronçon ${chunkIndex}/${totalChunks}] ⚠️ Le serveur OSM Overpass a rejeté la requête ou expiré : ${err.message || err}`, 'error');
       continue;
     }
 
-    const data = (await response.json()) as OverpassResponse;
     onProgress?.(`[Tronçon ${chunkIndex}/${totalChunks}] Réception de ${data.elements.length} éléments bruts depuis OSM. Filtrage par distance...`, 'info');
 
     let addedInThisChunk = 0;
@@ -270,15 +284,14 @@ export async function fetchPOIsAround(
     'info',
   );
 
-  let response: Response;
+  let data: OverpassResponse;
   try {
-    response = await executeOverpassQuery(buildPoiQuery(filter), onProgress);
+    data = await executeOverpassQuery(buildPoiQuery(filter), onProgress);
   } catch (err: any) {
     onProgress?.(`⚠️ Échec de la recherche de points d'eau Overpass : ${err.message || err}`, 'error');
     throw err;
   }
 
-  const data = (await response.json()) as OverpassResponse;
   const stations = new Map<string, AidStation>();
 
   for (const element of data.elements) {
@@ -322,15 +335,14 @@ export async function fetchCampsites(
     out center;
   `;
 
-  let response: Response;
+  let data: OverpassResponse;
   try {
-    response = await executeOverpassQuery(query, onProgress);
+    data = await executeOverpassQuery(query, onProgress);
   } catch (err: any) {
     onProgress?.(`⚠️ Échec Overpass d'hébergements : ${err.message || err}. Bivouac sauvage par défaut.`, 'error');
     return [];
   }
 
-  const data = (await response.json()) as OverpassResponse;
   const stations: AidStation[] = [];
 
   for (const element of data.elements) {
@@ -391,15 +403,14 @@ export async function fetchFoodAround(
     out center;
   `;
 
-  let response: Response;
+  let data: OverpassResponse;
   try {
-    response = await executeOverpassQuery(query, onProgress);
+    data = await executeOverpassQuery(query, onProgress);
   } catch (err) {
     onProgress?.(`⚠️ Échec de la recherche de restauration Overpass : utilisation des réserves.`, 'error');
     return [];
   }
 
-  const data = (await response.json()) as OverpassResponse;
   const stations: AidStation[] = [];
 
   for (const element of data.elements) {
@@ -450,9 +461,8 @@ export async function fetchRadar(minLat: number, minLon: number, maxLat: number,
     out center;
   `;
 
-  const response = await executeOverpassQuery(query);
+  const data = await executeOverpassQuery(query);
 
-  const data = (await response.json()) as OverpassResponse;
   return data.elements.map(el => {
     const lat = el.lat ?? el.center?.lat;
     const lon = el.lon ?? el.center?.lon;
