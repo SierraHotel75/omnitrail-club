@@ -85,6 +85,23 @@ describe('formatOutingPlan', () => {
     expect(message).toContain('arrivée 10 h 16');
   });
 
+  it('says the requested distance when the loop misses it by more than 10%', () => {
+    const message = formatOutingPlan(
+      plan({ loops: [loop('main', { targetKm: 18, actualKm: 15.8 })] }),
+    );
+
+    expect(message).toContain('*Boucle Principale — 15,8 km (18 km demandés), D+ 120 m*');
+  });
+
+  it('hides the requested distance when the loop is close enough', () => {
+    const message = formatOutingPlan(
+      plan({ loops: [loop('main', { targetKm: 22, actualKm: 22.3 })] }),
+    );
+
+    expect(message).toContain('*Boucle Principale — 22,3 km, D+ 120 m*');
+    expect(message).not.toContain('demandés');
+  });
+
   it('writes water, food and water points in French', () => {
     const message = formatOutingPlan(plan());
 

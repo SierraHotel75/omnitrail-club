@@ -97,8 +97,13 @@ function waterPointsLine(loop: LoopPlan, waterDataUnavailable: boolean): string 
 }
 
 function formatLoop(loop: LoopPlan, waterDataUnavailable: boolean): string {
+  const offTarget =
+    loop.targetKm > 0 && Math.abs(loop.actualKm - loop.targetKm) / loop.targetKm > 0.1;
+  const requested = offTarget
+    ? ` (${decimal(loop.targetKm, Number.isInteger(loop.targetKm) ? 0 : 1)} km demandés)`
+    : '';
   return [
-    `*Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km, D+ ${Math.round(loop.elevationGainM)} m*`,
+    `*Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km${requested}, D+ ${Math.round(loop.elevationGainM)} m*`,
     waterPointsLine(loop, waterDataUnavailable),
   ].join('\n');
 }
