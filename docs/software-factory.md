@@ -1,0 +1,90 @@
+# software-factory tracking
+
+> **Proof rule.** A step is "done" only with proof: a command and its result, or a commit, for code; a written document in the project for a thinking step. Anything outside the agent's reach stays "owner to do".
+
+## Project
+
+- Idea: eve agent that plans a trail club's weekend outings (station, loop, trains, weather, water, pacers) and publishes them on Telegram/WhatsApp after the organizer approves.
+- Users: one club organizer (Telegram), the club's pacers and members (receive messages).
+- Design references: Vercel look for the outing page (black/white, Geist).
+- Skills to install: none.
+- Budgets: Vercel Recruitment Challenge #00, submit by 2026-12-15 (hard limit 2026-12-17). Free tiers only.
+
+## Settings
+
+- Mode: C (autonomous)
+- Size: M
+- Size reason: online and reachable by strangers (public outing page, bot), stores pacer phone numbers (personal data of others).
+- Stack: eve (Vercel agent framework), TypeScript, Vercel Functions + KV, OpenRouteService, Overpass, IDFM GTFS, Open-Meteo, Telegram Bot API.
+- Work style: delegate
+- External search consent: yes, docs of the APIs in use.
+- Plan file: docs/superpowers/plans/2026-12-03-omnitrail-club.md
+- Phase: release (deployed, owner sends the submission)
+- Next action: owner reviews the recap PDF and sends the email to Rémi; push `feat/omnitrail-club` on the owner's OK.
+- Correction budget per batch: 3
+- Owner rules that override this skill: `~/.claude/CLAUDE.md` (French replies, DeepSeek delegation in T3); this run is sequential because the Telegram window is shared.
+
+## Sub-models
+
+| Role | Model |
+|---|---|
+| Execution | opencode / opencode-go/deepseek-v4.1-flash (high) |
+| Review | orchestrator (Claude Opus 5.5) |
+| Research | orchestrator |
+
+## Non-negotiables
+
+- Nothing reaches pacers or members without the organizer's explicit approval (`needsApproval` on `ask_pacers`, `publish_outing`, `send_alert`).
+- Only allowlisted organizers can talk to the bot.
+- Real pacer names and phone numbers never enter the repo, tests or deliverables (fixture: `tests/fixtures/pacers-december.csv`).
+- The plan message shown to the organizer is the one the code formats; the model does not rewrite it.
+
+## Acceptance scenarios
+
+- When the organizer asks for an outing without a date, then the bot asks for the date.
+- When the organizer asks for an outing from a station and a date, then the bot answers with loops, trains there and back, weather, water and the page link.
+- When the organizer refuses an approval, then nothing is sent and the bot does not invent a cause.
+- When a page or GPX id is unknown, then the route answers 404.
+- When an external API is down, then the plan says so plainly and still answers.
+
+## Lessons
+
+- Telegram inline buttons are not in the Windows accessibility tree: click by coordinates with the window restored.
+- Vercel Hobby keeps logs ~30 min: run checks right after a deploy.
+- `npx vercel deploy` rewrites `.gitignore`: run `git checkout -- .gitignore` after.
+- The cheap model ignores formatting rules (`**`, ids): strip Markdown in the channel (`onTelegramReply`) instead of asking again.
+- Evals on `ling-3.0-flash` are flaky (MODEL_CALL_FAILED): never chain a commit after `npm run eval` without checking its exit code; re-run before judging.
+
+## Rulings
+
+- R1: Size M — public page + pacer phone numbers — cost if wrong: extra legal/monitoring steps, cheap.
+- R2: Sequential delegation, one DeepSeek task at a time, reviewed by the orchestrator before the next — Telegram is a single shared window — cost if wrong: slower run.
+- R3: No message is approved toward real pacers or members during tests — non-negotiable — cost if wrong: none; t08–t10, t14 stay covered by unit tests only.
+- R4: Overpass outage: add a fallback endpoint and keep the plain-language message when all fail — free public mirrors exist — cost if wrong: still no water points, same as today.
+
+## Steps
+
+- [x] S01 Idea — proof: `docs/challenge/01-contenu.md`
+- [x] S02 Legal risks and third-party terms (light) — proof: `docs/challenge/02-technique.md` (ODbL for OSM, IDFM open licence); not validated by a professional
+- [x] S03 Needs, V1 scope — proof: `docs/challenge/03-plan.md`
+- [x] S04 Journeys (chat flow + outing page) — proof: `agent/instructions.md`, `lib/club/page.ts`
+- [~] S05 Accessibility and languages — built, not validated — reason: French only by design; outing page not audited with a screen reader
+- [x] S06 Stack and architecture — proof: `docs/challenge/02-technique.md`, README
+- [x] S07 Data model — proof: `lib/club/store.ts` (KV, plans keyed by uuid)
+- [x] S08 Permissions, threats, privacy — proof: organizer allowlist `lib/club/subscribers.ts`, approvals on send tools, security audit 2026-12-07
+- [x] S09 Costs (light) — proof: README (free tiers)
+- [x] S10 Plan by batches — proof: `docs/superpowers/plans/2026-12-03-omnitrail-club.md`
+- [x] S11 Build fixes from the end-to-end run — proof: commits cf2043c, 65cefda, 3934cc4, bf19117, 7972c73, 2eebdc6, 0c32b2e, 712e643; `npm test` 191 passed, `tsc` clean, `npm run eval` 5/5
+- [x] S12 Real end-to-end tests (Telegram) — proof: 2026-12-07 on production: t01 no date → asks the date; t02 full plan; t03 trains there and back verbatim; t04 weather; t07 pacer request denied, nothing sent; t11 page 200; t12 unknown id and GPX 404; t15 health 200. t08–t10, t14 unit tests only (R3)
+- [x] S13 Security audit fixes — proof: water popup escaped, approvals on every send tool (audit 2026-12-07, unit tests in `tests/club/page.test.ts`, `tests/agent/`)
+- [~] S14 Performance (light) — built, not validated — reason: health probe 6 s cold (index load 5.6 s), page 0.6 s; no load test
+- [~] S15 Backups — built, not validated — reason: plans are disposable (re-planned in seconds); no restore tried
+- [~] S16 CI/CD, rollback — built, not validated — reason: prebuilt deploys to production work (omnitrail-club-kiig1bhtz); `vercel rollback` not tried
+- [ ] S17 Legal notices, privacy — owner to do before opening to real members
+- [x] S18 README — proof: `README.md`
+- [x] S19 Monitoring — proof: daily canary `agent/schedules/` + `GET /eve/v1/canary/health`, alert to Telegram (commits 7556dab, 20deec3)
+- [ ] S20 Scale-up — skipped (size M)
+
+## Bricks not run
+
+- floorplan at start — run at closing instead.
