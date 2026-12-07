@@ -103,7 +103,7 @@ function formatLoop(loop: LoopPlan, waterDataUnavailable: boolean): string {
     ? ` (${decimal(loop.targetKm, Number.isInteger(loop.targetKm) ? 0 : 1)} km demandés)`
     : '';
   return [
-    `*Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km${requested}, D+ ${Math.round(loop.elevationGainM)} m*`,
+    `Boucle ${LOOP_LABEL[loop.loop]} — ${decimal(loop.actualKm)} km${requested}, D+ ${Math.round(loop.elevationGainM)} m`,
     waterPointsLine(loop, waterDataUnavailable),
   ].join('\n');
 }
@@ -116,7 +116,7 @@ function formatGroup(group: GroupPace): string {
       : `🍫 Nourriture : ${supplies.foodKcal} kcal (${supplies.gels} gel${supplies.gels > 1 ? 's' : ''})`;
 
   return [
-    `*${GROUP_LABEL[group.group]} — ${duration(group.durationHours)}, arrivée ${formatFinishTime(group.finishTime)}*`,
+    `${GROUP_LABEL[group.group]} — ${duration(group.durationHours)}, arrivée ${formatFinishTime(group.finishTime)}`,
     `💧 Eau : ${liters(supplies.waterCarryMl)} au départ (${liters(supplies.waterTotalMl)} sur la sortie)`,
     food,
   ].join('\n');
@@ -128,10 +128,10 @@ function clampToWhatsApp(message: string): string {
     : `${message.slice(0, MAX_MESSAGE_CHARS - 1)}…`;
 }
 
-// Full outing plan as a WhatsApp message (French, WhatsApp markdown). The
+// Full outing plan as a WhatsApp message (French, plain text: Telegram shows `*` as-is). The
 // public page link is optional: without PUBLIC_BASE_URL there is no page.
 export function formatOutingPlan(plan: OutingPlan, pageUrl?: string | null): string {
-  const lines = [`*${plan.station.name} — ${formatDay(plan.date)}, ${formatTime(plan.date)}*`];
+  const lines = [`${plan.station.name} — ${formatDay(plan.date)}, ${formatTime(plan.date)}`];
   if (plan.weatherNote) lines.push(`⚠️ ${plan.weatherNote}`);
   if (pageUrl) lines.push(`🗺️ Page de la sortie : ${pageUrl}`);
 
@@ -158,7 +158,7 @@ export function formatTransitCheck(check: JourneyCheck, returns?: ReturnTrain[])
       check.departure && check.arrival
         ? `arrivée ${formatTime(check.arrival)} (départ ${formatTime(check.departure)})`
         : 'trajet confirmé';
-    lines.push(`🚆 *Aller* : ${times}`);
+    lines.push(`🚆 Aller : ${times}`);
 
     if (check.boardings.length > 0) {
       lines.push('Montées possibles (quai affiché en gare) :');
@@ -176,7 +176,7 @@ export function formatTransitCheck(check: JourneyCheck, returns?: ReturnTrain[])
             .map((train) => `${formatTime(train.departure)} → ${formatTime(train.arrival)}`)
             .join(', ')
         : "aucun train direct après l'heure demandée";
-    lines.push(`🔁 *Retour* : ${list}`);
+    lines.push(`🔁 Retour : ${list}`);
   }
 
   return clampToWhatsApp(lines.join('\n'));

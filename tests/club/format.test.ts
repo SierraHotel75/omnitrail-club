@@ -59,6 +59,15 @@ function plan(overrides: Partial<OutingPlan> = {}): OutingPlan {
 }
 
 describe('formatOutingPlan', () => {
+  // eve sends Telegram text without parse_mode: any `*` shows as-is.
+  it('writes plain text without asterisks', () => {
+    const message = formatOutingPlan(
+      plan({ loops: [loop('discovery'), loop('main')], groups: [group('easy')] }),
+    );
+
+    expect(message).not.toContain('*');
+  });
+
   it('writes a French WhatsApp header with station and date', () => {
     const message = formatOutingPlan(plan());
 
@@ -74,10 +83,10 @@ describe('formatOutingPlan', () => {
       }),
     );
 
-    expect(message).toContain('*Boucle Découverte');
-    expect(message).toContain('*Boucle Principale');
+    expect(message).toContain('Boucle Découverte');
+    expect(message).toContain('Boucle Principale');
     for (const label of ['Découverte', 'Easy', 'Intermédiaire', 'Fast']) {
-      expect(message).toContain(`*${label} —`);
+      expect(message).toContain(`${label} —`);
     }
     expect(message).toContain('10,2 km');
     expect(message).toContain('D+ 120 m');
@@ -90,7 +99,7 @@ describe('formatOutingPlan', () => {
       plan({ loops: [loop('main', { targetKm: 18, actualKm: 15.8 })] }),
     );
 
-    expect(message).toContain('*Boucle Principale — 15,8 km (18 km demandés), D+ 120 m*');
+    expect(message).toContain('Boucle Principale — 15,8 km (18 km demandés), D+ 120 m');
   });
 
   it('hides the requested distance when the loop is close enough', () => {
@@ -98,7 +107,7 @@ describe('formatOutingPlan', () => {
       plan({ loops: [loop('main', { targetKm: 22, actualKm: 22.3 })] }),
     );
 
-    expect(message).toContain('*Boucle Principale — 22,3 km, D+ 120 m*');
+    expect(message).toContain('Boucle Principale — 22,3 km, D+ 120 m');
     expect(message).not.toContain('demandés');
   });
 
@@ -189,11 +198,11 @@ describe('formatTransitCheck', () => {
       ],
     );
 
-    expect(message).toContain('🚆 *Aller* : arrivée 7 h 35 (départ 6 h 30)');
+    expect(message).toContain('🚆 Aller : arrivée 7 h 35 (départ 6 h 30)');
     expect(message).toContain('Montées possibles (quai affiché en gare) :');
     expect(message).toContain('• Paris Gare du Nord — 6 h 30');
     expect(message).toContain('• Gare A — 6 h 50');
-    expect(message).toContain('🔁 *Retour* : 17 h 00 → 17 h 35, 17 h 40 → 18 h 15');
+    expect(message).toContain('🔁 Retour : 17 h 00 → 17 h 35, 17 h 40 → 18 h 15');
     expect(message).not.toContain('**');
   });
 
@@ -219,7 +228,7 @@ describe('formatTransitCheck', () => {
       [],
     );
 
-    expect(message).toContain("🔁 *Retour* : aucun train direct après l'heure demandée");
+    expect(message).toContain("🔁 Retour : aucun train direct après l'heure demandée");
   });
 });
 
