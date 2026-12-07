@@ -6,12 +6,14 @@ import {
   type TelegramInboundResult,
   type TelegramMessage,
 } from 'eve/channels/telegram';
+import { interactions } from 'eve/events';
 import { recordPacerReply } from '../../lib/club/pacers';
 import { findPendingRequestFor } from '../../lib/club/store';
 import { isOrganizer, organizerId } from '../../lib/club/subscribers';
 import { transcribeTelegramVoice } from '../../lib/club/voice';
 
 export const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
+export const DECLINED_REPLY = "D'accord, je n'ai rien envoyé. Que veux-tu changer ?";
 export const VOICE_FALLBACK_REPLY =
   "Je n'ai pas pu écouter ce vocal, tu peux l'écrire ?";
 
@@ -147,12 +149,31 @@ export async function onTelegramMessage(
 // eve sends replies without parse_mode, so Markdown bold would show raw `**`
 // even when the model is told to write plain text. Same rule as eve's default
 // handler: only a non-empty reply-phase text is posted.
+// After Deny the model guesses a cause ("les pacers ne sont pas disponibles")
+// whatever the instructions say. The newest interaction being declined means
+// this reply answers the Deny: post the fixed sentence once, and drop the
+// model's other replies of that turn. `answeredDeny` lives in the channel
+// state, which eve saves with the step.
+type DenyMark = { answeredDeny?: { interactionId: string; turnId?: string } };
+
 export const onTelegramReply: NonNullable<TelegramChannelEvents['content.completed']> = async (
-  { data },
-  { channel },
+  { data, scope },
+  { channel, view },
 ) => {
   if (data.kind !== 'text' || data.phase !== 'reply') return;
   if (typeof data.value !== 'string' || data.value.length === 0) return;
+
+  const state = channel.state as DenyMark;
+  const last = interactions(view).at(-1);
+  if (last?.outcome === 'declined') {
+    const mark = state.answeredDeny;
+    if (mark?.interactionId !== last.interactionId) {
+      state.answeredDeny = { interactionId: last.interactionId, turnId: scope?.turnId };
+      await channel.telegram.post(DECLINED_REPLY);
+      return;
+    }
+    if (mark.turnId === scope?.turnId) return;
+  }
   await channel.telegram.post(data.value.replace(/\*\*(.+?)\*\*/gsu, '$1'));
 };
 

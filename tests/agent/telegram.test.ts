@@ -3,6 +3,7 @@ import type { TelegramChatType, TelegramContext, TelegramMessage } from 'eve/cha
 import outingChecks, { afterPublish } from '../../agent/schedules/outing-checks';
 import publishOutingTool from '../../agent/tools/publish_outing';
 import telegram, {
+  DECLINED_REPLY,
   DENIED_REPLY,
   onTelegramMessage,
   onTelegramReply,
@@ -20,6 +21,9 @@ import {
 import type { GroupId } from '../../lib/club/types';
 
 const voice = vi.hoisted(() => ({ transcribeTelegramVoice: vi.fn() }));
+const events = vi.hoisted(() => ({ interactions: vi.fn(() => [] as unknown[]) }));
+
+vi.mock('eve/events', () => ({ interactions: events.interactions }));
 
 vi.mock('../../lib/club/voice', () => ({
   transcribeTelegramVoice: voice.transcribeTelegramVoice,
@@ -379,5 +383,49 @@ describe('onTelegramReply', () => {
     await onTelegramReply(event, ctx);
 
     expect(post).not.toHaveBeenCalled();
+  });
+
+  // The cheap model guesses a cause after Deny ("les pacers ne sont pas
+  // disponibles"): the channel answers a refusal with a fixed sentence.
+  function afterDeny(outcome: string | undefined = 'declined') {
+    const post = vi.fn(async () => ({ id: '1' }));
+    const state: Record<string, unknown> = {};
+    events.interactions.mockReturnValue([{ interactionId: 'i1', outcome }]);
+    const ctx = { channel: { telegram: { post }, state }, view: {} } as unknown as Parameters<typeof onTelegramReply>[1];
+    const reply = (partId: string, turnId = 't1') =>
+      onTelegramReply(
+        {
+          data: { partId, kind: 'text', phase: 'reply', value: 'Les pacers ne sont pas disponibles.' },
+          scope: { turnId },
+        } as unknown as Parameters<typeof onTelegramReply>[0],
+        ctx,
+      );
+    return { post, reply };
+  }
+
+  it('answers a Deny with the fixed sentence, not the model text', async () => {
+    const { post, reply } = afterDeny();
+    await reply('p1');
+    expect(post).toHaveBeenCalledWith(DECLINED_REPLY);
+  });
+
+  it('posts the fixed sentence once when the model writes several replies', async () => {
+    const { post, reply } = afterDeny();
+    await reply('p1');
+    await reply('p2');
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('posts the model text again in the next turn', async () => {
+    const { post, reply } = afterDeny();
+    await reply('p1', 't1');
+    await reply('p2', 't2');
+    expect(post).toHaveBeenLastCalledWith('Les pacers ne sont pas disponibles.');
+  });
+
+  it('posts the model text when the newest interaction was approved', async () => {
+    const { post, reply } = afterDeny('accepted');
+    await reply('p1');
+    expect(post).toHaveBeenCalledWith('Les pacers ne sont pas disponibles.');
   });
 });
