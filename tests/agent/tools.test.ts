@@ -1,20 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import checkTransit from '../../agent/tools/check_transit';
 import findStation from '../../agent/tools/find_station';
 import planOutingTool from '../../agent/tools/plan_outing';
 import { realPlannerDeps, setDepsForTests, type ClubDeps } from '../../lib/club/deps';
 import type { PlannerDeps } from '../../lib/club/planner';
-import { getPlan } from '../../lib/club/store';
+import { getPlan, resetStoreForTests, saveGpx } from '../../lib/club/store';
 import type { JourneyCheck, StationCandidate } from '../../lib/club/transit';
 import { parseGpxContent } from '../../lib/omnitrail/gpxParser';
 import { analyzeTrack } from '../../lib/omnitrail/trackAnalyzer';
 import type { AidStation, GpxPoint } from '../../lib/omnitrail/types';
 
 const fixturePath = fileURLToPath(new URL('../fixtures/loop-10km.gpx', import.meta.url));
-const fixturePoints = parseGpxContent(readFileSync(fixturePath, 'utf8'));
-const baseKm = analyzeTrack(fixturePoints).totalDistanceMeters / 1000;
+const fixtureGpx = readFileSync(fixturePath, 'utf8');
+const fixturePoints = parseGpxContent(fixtureGpx);
+const fixtureStats = analyzeTrack(fixturePoints);
+const baseKm = fixtureStats.totalDistanceMeters / 1000;
 
 const station = {
   id: 'stop_area:SNCF:87686006',
@@ -96,6 +98,7 @@ function makeDeps(): ClubDeps {
     transit: {
       findStations: vi.fn(async () => candidates),
       checkJourney: vi.fn(async () => journey),
+      nearestStation: vi.fn(async () => null),
     },
     pacers: {
       fetchPacerSheet: () => '',
@@ -103,8 +106,13 @@ function makeDeps(): ClubDeps {
   };
 }
 
+beforeEach(() => {
+  resetStoreForTests();
+});
+
 afterEach(() => {
   setDepsForTests(null);
+  resetStoreForTests();
 });
 
 describe('plan_outing tool', () => {
@@ -148,6 +156,87 @@ describe('plan_outing tool', () => {
     expect(text).toContain('easy');
     expect(text).not.toContain('<trkpt');
     expect(text).not.toContain('<?xml');
+  });
+
+  it('uses the organizer GPX as the main loop unchanged, without ORS', async () => {
+    const generateRoundTrip = vi.fn(async () => {
+      throw new Error('ORS must not be called for a custom GPX');
+    });
+    const deps = makeDeps();
+    deps.planner.generateRoundTrip =
+      generateRoundTrip as unknown as PlannerDeps['generateRoundTrip'];
+    setDepsForTests(deps);
+    await saveGpx('gpx-main', fixtureGpx);
+
+    const output = await finalOutput(await planOutingTool.execute({
+      stationId: station.id,
+      stationName: station.name,
+      lat: station.lat,
+      lon: station.lon,
+      date: FUTURE_DATE,
+      loopsKm: { main: 22 },
+      customGpxId: 'gpx-main',
+    }, {} as never));
+
+    const main = output.plan.loops.find((loop) => loop.loop === 'main');
+    expect(generateRoundTrip).not.toHaveBeenCalled();
+    expect(main).toBeDefined();
+    expect(main?.gpx).toBe(fixtureGpx);
+    expect(main?.actualKm).toBeCloseTo(fixtureStats.totalDistanceMeters / 1000, 5);
+    expect(main?.elevationGainM).toBeCloseTo(fixtureStats.totalElevationGain, 5);
+    expect(main?.trailShare).toBeUndefined();
+    expect(main?.waterPoints.length).toBeGreaterThan(0);
+    expect(output.plan.groups.map((group) => group.group)).toEqual([
+      'easy',
+      'intermediate',
+      'fast',
+    ]);
+    expect(output.message).toContain('Boucle Principale');
+    expect(await getPlan(output.plan.id)).toEqual(output.plan);
+  });
+
+  it('keeps the discovery loop generated around a custom main loop', async () => {
+    const generateRoundTrip = vi.fn(async ({ seed }: { seed: number }) => ({
+      points: loopFor(seed),
+      trailShare: 0.5,
+    }));
+    const deps = makeDeps();
+    deps.planner.generateRoundTrip =
+      generateRoundTrip as unknown as PlannerDeps['generateRoundTrip'];
+    setDepsForTests(deps);
+    await saveGpx('gpx-main', fixtureGpx);
+
+    const output = await finalOutput(await planOutingTool.execute({
+      stationId: station.id,
+      stationName: station.name,
+      lat: station.lat,
+      lon: station.lon,
+      date: FUTURE_DATE,
+      loopsKm: { discovery: baseKm, main: 22 },
+      customGpxId: 'gpx-main',
+    }, {} as never));
+
+    expect(output.plan.loops.map((loop) => loop.loop)).toEqual(['discovery', 'main']);
+    expect(output.plan.loops.find((loop) => loop.loop === 'discovery')?.trailShare).toBe(0.5);
+    expect(output.plan.loops.find((loop) => loop.loop === 'main')?.gpx).toBe(fixtureGpx);
+    // Six seeds for the generated discovery loop only.
+    expect(generateRoundTrip).toHaveBeenCalledTimes(6);
+  });
+
+  it('rejects an unknown custom GPX id in French', async () => {
+    setDepsForTests(makeDeps());
+
+    await expect(
+      planOutingTool.execute({
+        stationId: station.id,
+        stationName: station.name,
+        lat: station.lat,
+        lon: station.lon,
+        date: FUTURE_DATE,
+        loopsKm: { main: 22 },
+        customGpxId: 'missing-gpx',
+      }, {} as never),
+    ).rejects.toThrow(/GPX/);
   });
 });
 

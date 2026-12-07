@@ -65,6 +65,7 @@ function fakeDeps(overrides: Partial<ClubDeps['transit']> = {}): ClubDeps {
         disruptions: [],
         boardings: [],
       }),
+      nearestStation: async () => null,
       ...overrides,
     },
     weather: {} as never,

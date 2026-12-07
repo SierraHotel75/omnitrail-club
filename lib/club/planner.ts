@@ -35,6 +35,12 @@ export type GroupPace = {
   supplies: ReturnType<typeof computeSupplies>;
 };
 
+export type CustomGpx = {
+  // Raw file kept for the GPX download link.
+  content: string;
+  points: GpxPoint[];
+};
+
 export type OutingPlan = {
   id: string;
   station: { id: string; name: string } & LatLon;
@@ -208,11 +214,41 @@ async function planLoop(
   };
 }
 
+// The organizer's own track is used exactly as sent: no ORS call, no distance
+// reshaping, and no trail share (the file does not carry ORS way types).
+function planCustomLoop(customGpx: CustomGpx, stations: AidStation[]): LoopPlan {
+  const stats = analyzeTrack(customGpx.points, defaultRunnerProfile);
+  const actualKm = stats.totalDistanceMeters / 1000;
+  if (actualKm <= 0) {
+    throw new ClubError('GPX_INVALID', "Le fichier GPX fourni ne contient pas de trace exploitable.");
+  }
+
+  const water = waterPointsAlong(customGpx.points, stations, WATER_RADIUS_M);
+  return {
+    loop: 'main',
+    targetKm: actualKm,
+    actualKm,
+    elevationGainM: stats.totalElevationGain,
+    waterPoints: water.map((point) => ({
+      name: point.station.name,
+      kmFromStart: point.kmFromStart,
+    })),
+    longestDryKm: longestDryKm(
+      actualKm,
+      water.map((point) => point.kmFromStart),
+    ),
+    gpx: customGpx.content,
+    seed: 0,
+  };
+}
+
 export async function planOuting(
   input: {
     station: { id: string; name: string } & LatLon;
     date: string;
     loopsKm: Partial<Record<LoopId, number>>;
+    // When set, this track replaces the generated main loop.
+    customGpx?: CustomGpx;
   },
   deps: PlannerDeps,
 ): Promise<OutingPlan> {
@@ -222,8 +258,15 @@ export async function planOuting(
     throw new ClubError('DATE_PAST', 'La date choisie est déjà passée.');
   }
 
-  const loops = LOOP_ORDER.filter((loop) => input.loopsKm[loop] !== undefined);
+  const customGpx = input.customGpx;
+  // A custom GPX always provides the main loop, even without loopsKm.main.
+  const loops = LOOP_ORDER.filter(
+    (loop) =>
+      (loop === 'main' && customGpx !== undefined) || input.loopsKm[loop] !== undefined,
+  );
+
   for (const loop of loops) {
+    if (loop === 'main' && customGpx) continue;
     const distance = input.loopsKm[loop] as number;
     if (distance < MIN_DISTANCE_KM || distance > MAX_DISTANCE_KM) {
       throw new ClubError(
@@ -231,6 +274,13 @@ export async function planOuting(
         `La distance de la boucle ${LOOP_LABEL_FR[loop]} doit être comprise entre 3 et 60 km.`,
       );
     }
+  }
+
+  const customKm = customGpx
+    ? analyzeTrack(customGpx.points, defaultRunnerProfile).totalDistanceMeters / 1000
+    : undefined;
+  if (customGpx && (!customKm || customKm <= 0)) {
+    throw new ClubError('GPX_INVALID', "Le fichier GPX fourni ne contient pas de trace exploitable.");
   }
 
   let maxTempC: number | null = null;
@@ -261,7 +311,13 @@ export async function planOuting(
   let waterStations: AidStation[] = [];
   let waterDataUnavailable = false;
   if (loops.length > 0) {
-    const longestLoopKm = Math.max(...loops.map((loop) => input.loopsKm[loop] as number));
+    const longestLoopKm = Math.max(
+      ...loops.map((loop) =>
+        loop === 'main' && customKm !== undefined
+          ? customKm
+          : (input.loopsKm[loop] as number),
+      ),
+    );
     try {
       waterStations = await deps.fetchPOIsAround(
         { lat: input.station.lat, lon: input.station.lon },
@@ -275,9 +331,13 @@ export async function planOuting(
 
   const loopPlans: LoopPlan[] = [];
   for (const loop of loops) {
-    loopPlans.push(
-      await planLoop(loop, input.loopsKm[loop] as number, input.station, waterStations, deps),
-    );
+    if (loop === 'main' && customGpx) {
+      loopPlans.push(planCustomLoop(customGpx, waterStations));
+    } else {
+      loopPlans.push(
+        await planLoop(loop, input.loopsKm[loop] as number, input.station, waterStations, deps),
+      );
+    }
   }
 
   const groups: GroupPace[] = [];

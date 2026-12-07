@@ -15,10 +15,15 @@ const PACER_PREFIX = 'club/pacers/';
 const ANSWER_PREFIX = 'club/answers/';
 const SENT_PREFIX = 'club/sent/';
 const LATEST_PREFIX = 'club/latest/';
+const GPX_PREFIX = 'club/gpx/';
 export const TRANSIT_INDEX_BLOB_PATH = 'club/transit-index.json';
 
 function planPath(id: string): string {
   return `${PLAN_PREFIX}${id}.json`;
+}
+
+function gpxPath(id: string): string {
+  return `${GPX_PREFIX}${safeSegment(id)}.gpx`;
 }
 
 function pacerPath(planId: string): string {
@@ -157,6 +162,18 @@ export async function getPlan(id: string): Promise<OutingPlan | undefined> {
 // Synchronous view for the approval prompts, which cannot await.
 export function getCachedPlan(id: string): OutingPlan | undefined {
   return planCache.get(id);
+}
+
+// ----- Organizer GPX -------------------------------------------------------
+
+// The organizer's raw file, kept until plan_outing reads it back. The id is a
+// fresh UUID generated when the document arrives on Telegram.
+export async function saveGpx(id: string, content: string): Promise<void> {
+  await getBackend().put(gpxPath(id), content);
+}
+
+export async function getGpx(id: string): Promise<string | null> {
+  return getBackend().get(gpxPath(id));
 }
 
 // ----- Pacer requests ------------------------------------------------------

@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { getDeps } from '../../lib/club/deps';
 import { formatOutingPlan } from '../../lib/club/format';
 import { outingUrl } from '../../lib/club/page';
-import { planOuting } from '../../lib/club/planner';
-import { savePlan } from '../../lib/club/store';
+import { planOuting, type CustomGpx } from '../../lib/club/planner';
+import { getGpx, savePlan } from '../../lib/club/store';
+import { ClubError } from '../../lib/club/types';
+import { parseGpxContent } from '../../lib/omnitrail/gpxParser';
 
 const distanceKm = z
   .number()
@@ -24,20 +26,50 @@ export default defineTool({
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
       .describe('Date et heure de départ locales, format YYYY-MM-DDTHH:mm (Europe/Paris).'),
-    loopsKm: z
-      .object({
-        discovery: distanceKm
-          .optional()
-          .describe('Boucle découverte (groupe Découverte), 12 km par défaut.'),
-        main: distanceKm
-          .optional()
-          .describe('Boucle principale partagée par easy, intermédiaire et fast, 22 km par défaut.'),
-      })
-      .refine((value) => Object.values(value).some((km) => km !== undefined), {
-        message: 'Indique au moins une distance de boucle.',
-      }),
-  }),
+    loopsKm: z.object({
+      discovery: distanceKm
+        .optional()
+        .describe('Boucle découverte (groupe Découverte), 12 km par défaut.'),
+      main: distanceKm
+        .optional()
+        .describe(
+          'Boucle principale partagée par easy, intermédiaire et fast, 22 km par défaut. Ignorée quand customGpxId est fourni.',
+        ),
+    }),
+    customGpxId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Identifiant du GPX de l'organisateur, lu dans la ligne « [GPX reçu : id …] ». Sa trace devient la boucle principale, sans génération ORS.",
+      ),
+  }).refine(
+    (value) =>
+      value.customGpxId !== undefined ||
+      Object.values(value.loopsKm).some((km) => km !== undefined),
+    { message: 'Indique au moins une distance de boucle ou un GPX.' },
+  ),
   async execute(input) {
+    let customGpx: CustomGpx | undefined;
+    if (input.customGpxId) {
+      const content = await getGpx(input.customGpxId);
+      if (!content) {
+        throw new ClubError(
+          'GPX_NOT_FOUND',
+          "Ce fichier GPX n'est plus disponible : renvoie-le sur Telegram.",
+        );
+      }
+
+      const points = parseGpxContent(content);
+      if (points.length < 2) {
+        throw new ClubError(
+          'GPX_INVALID',
+          "Ce fichier GPX est illisible : renvoie-le sur Telegram.",
+        );
+      }
+      customGpx = { content, points };
+    }
+
     const plan = await planOuting(
       {
         station: {
@@ -48,6 +80,7 @@ export default defineTool({
         },
         date: input.date,
         loopsKm: input.loopsKm,
+        customGpx,
       },
       getDeps().planner,
     );

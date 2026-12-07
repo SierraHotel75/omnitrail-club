@@ -7,15 +7,23 @@ import {
   type TelegramMessage,
 } from 'eve/channels/telegram';
 import { calls, interactions } from 'eve/events';
+import { getDeps } from '../../lib/club/deps';
+import { decimal } from '../../lib/club/format';
+import { downloadOrganizerGpx } from '../../lib/club/gpxDocument';
 import { recordPacerReply } from '../../lib/club/pacers';
-import { findPendingRequestFor } from '../../lib/club/store';
+import { findPendingRequestFor, saveGpx } from '../../lib/club/store';
 import { isOrganizer, organizerId } from '../../lib/club/subscribers';
 import { transcribeTelegramVoice } from '../../lib/club/voice';
+import { analyzeTrack, defaultRunnerProfile } from '../../lib/omnitrail/trackAnalyzer';
 
 export const DENIED_REPLY = 'Ce bot est réservé aux organisateurs du club.';
 export const DECLINED_REPLY = "D'accord, je n'ai rien envoyé. Que veux-tu changer ?";
 export const VOICE_FALLBACK_REPLY =
   "Je n'ai pas pu écouter ce vocal, tu peux l'écrire ?";
+export const GPX_INVALID_REPLY =
+  "Je n'ai pas pu lire ce fichier GPX (illisible, moins de 2 points ou plus de 2 Mo) : envoie un GPX valide.";
+
+const MAX_STATION_DISTANCE_M = 2000;
 
 const START_PREFIX = 'Salut ! Ton identifiant Telegram est';
 const START_SUFFIX = "Transmets-le à l'organisateur du club.";
@@ -57,6 +65,75 @@ function voiceNoteOf(message: TelegramMessage): VoiceNote | null {
   if (typeof fileId !== 'string' || fileId.length === 0) return null;
 
   return typeof duration === 'number' ? { fileId, duration } : { fileId };
+}
+
+type GpxDocument = {
+  fileId: string;
+};
+
+// eve parses documents, but the GPX itself is only downloaded for an organizer.
+function gpxDocumentOf(message: TelegramMessage): GpxDocument | null {
+  const document = message.raw.document;
+  if (typeof document !== 'object' || document === null) return null;
+
+  const { file_id: fileId, file_name: fileName } = document as {
+    file_id?: unknown;
+    file_name?: unknown;
+  };
+  if (typeof fileId !== 'string' || fileId.length === 0) return null;
+  if (typeof fileName !== 'string' || !/\.gpx$/iu.test(fileName.trim())) return null;
+
+  return { fileId };
+}
+
+function distanceFromStart(distanceM: number): string {
+  if (distanceM < 1000) return `${Math.round(distanceM / 10) * 10} m`;
+  return `${decimal(distanceM / 1000)} km`;
+}
+
+// The organizer's own track becomes the main loop. The model receives one line
+// with everything plan_outing needs, then the caption as the rest of the turn.
+async function handleGpxDocument(
+  ctx: TelegramContext,
+  userId: string,
+  message: TelegramMessage,
+  document: GpxDocument,
+): Promise<TelegramInboundResult> {
+  // Refuse strangers before spending a download on their file.
+  if (!isOrganizer(userId, process.env.TELEGRAM_ORGANIZERS)) {
+    await ctx.telegram.sendMessage(DENIED_REPLY);
+    return null;
+  }
+
+  let gpx;
+  try {
+    gpx = await downloadOrganizerGpx(document.fileId);
+  } catch {
+    await ctx.telegram.sendMessage(GPX_INVALID_REPLY);
+    return null;
+  }
+
+  const id = crypto.randomUUID();
+  await saveGpx(id, gpx.content);
+
+  const stats = analyzeTrack(gpx.points, defaultRunnerProfile);
+  const nearest = await getDeps().transit.nearestStation(gpx.points[0]);
+  let startNote = '';
+  if (nearest) {
+    const far =
+      nearest.distanceM > MAX_STATION_DISTANCE_M ? ' — plus de 2 km de toute gare' : '';
+    startNote =
+      `, départ à ${distanceFromStart(nearest.distanceM)} de la gare ${nearest.station.name} ` +
+      `(id ${nearest.station.id}, lat ${nearest.station.lat}, lon ${nearest.station.lon})${far}`;
+  }
+
+  const line =
+    `[GPX reçu : id ${id}, ${decimal(stats.totalDistanceMeters / 1000)} km, ` +
+    `D+ ${Math.round(stats.totalElevationGain)} m${startNote}]`;
+  const caption = message.caption?.trim() ?? '';
+  (message as { text: string }).text = caption ? `${line}\n${caption}` : line;
+
+  return { auth: defaultTelegramAuth(message) };
 }
 
 // A voice note is transcribed before any other rule, then handled exactly like
@@ -128,6 +205,9 @@ export async function onTelegramMessage(
 
   const voice = voiceNoteOf(message);
   if (voice) return handleVoiceNote(ctx, userId, message, voice);
+
+  const gpx = gpxDocumentOf(message);
+  if (gpx) return handleGpxDocument(ctx, userId, message, gpx);
 
   // Before the organizer check: the demo uses one account as organizer and
   // pacer, and its OUI/NON must be recorded rather than sent to the model.

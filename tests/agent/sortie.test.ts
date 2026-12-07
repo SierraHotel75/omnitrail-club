@@ -89,6 +89,7 @@ function stubDeps(): ClubDeps {
       returnTrains: async () => [
         { departure: '2026-12-13T16:05', arrival: '2026-12-13T16:45' },
       ],
+      nearestStation: async () => null,
     },
     weather: {} as never,
     pacers: {} as never,

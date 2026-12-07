@@ -1,6 +1,9 @@
-import { ClubError } from './types';
+import { getDistance } from 'geolib';
+import { ClubError, type LatLon } from './types';
 
 export type StationCandidate = { id: string; name: string; lat: number; lon: number };
+
+export type NearestStation = { station: StationCandidate; distanceM: number };
 
 export type Boarding = { stationName: string; departure: string };
 export type ReturnTrain = { departure: string; arrival: string };
@@ -50,6 +53,16 @@ export function findStations(query: string, index: TransitIndex): StationCandida
   const others = matches.filter((station) => normalize(station.name) !== needle);
 
   return [...exact, ...others].slice(0, 5);
+}
+
+// Closest served station to a point, used to anchor an organizer's own GPX.
+export function nearestStation(point: LatLon, index: TransitIndex): NearestStation | null {
+  let best: NearestStation | null = null;
+  for (const station of index.stations) {
+    const distanceM = getDistance(point, station);
+    if (!best || distanceM < best.distanceM) best = { station, distanceM };
+  }
+  return best;
 }
 
 function minutesOfDay(value: string): number {

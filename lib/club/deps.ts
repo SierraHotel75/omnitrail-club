@@ -10,13 +10,15 @@ import type { WeatherDeps } from './weather';
 import {
   checkJourney,
   findStations,
+  nearestStation,
   returnTrains,
   type JourneyCheck,
+  type NearestStation,
   type ReturnTrain,
   type StationCandidate,
   type TransitIndex,
 } from './transit';
-import { ClubError } from './types';
+import { ClubError, type LatLon } from './types';
 
 export type TransitDeps = {
   findStations: (query: string) => Promise<StationCandidate[]>;
@@ -26,6 +28,7 @@ export type TransitDeps = {
     after: string;
     limit?: number;
   }) => Promise<ReturnTrain[]>;
+  nearestStation: (point: LatLon) => Promise<NearestStation | null>;
 };
 
 export type PacersDeps = {
@@ -137,6 +140,7 @@ export function realTransitDeps(overrides: { fetchFn?: typeof fetch } = {}): Tra
     },
     returnTrains: async ({ fromId, after, limit }) =>
       returnTrains({ fromId, after, limit, index: await loadTransitIndex() }),
+    nearestStation: async (point) => nearestStation(point, await loadTransitIndex()),
   };
 }
 

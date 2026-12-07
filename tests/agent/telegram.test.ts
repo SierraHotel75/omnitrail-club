@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TelegramChatType, TelegramContext, TelegramMessage } from 'eve/channels/telegram';
 import outingChecks, { afterPublish } from '../../agent/schedules/outing-checks';
@@ -5,20 +7,28 @@ import publishOutingTool from '../../agent/tools/publish_outing';
 import telegram, {
   DECLINED_REPLY,
   DENIED_REPLY,
+  GPX_INVALID_REPLY,
   onTelegramMessage,
   onTelegramReply,
   VOICE_FALLBACK_REPLY,
 } from '../../agent/channels/telegram';
 import { activeChannel, sendTo } from '../../lib/club/channel';
+import { setDepsForTests, type ClubDeps } from '../../lib/club/deps';
+import { decimal } from '../../lib/club/format';
+import { MAX_GPX_BYTES } from '../../lib/club/gpxDocument';
 import { LOOP_OF } from '../../lib/club/pace';
 import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
 import { resetPublishStateForTests, setSenderForTests } from '../../lib/club/publish';
 import {
+  getGpx,
   resetPacerStateForTests,
+  resetStoreForTests,
   savePacerRequests,
   savePlan,
 } from '../../lib/club/store';
 import type { GroupId } from '../../lib/club/types';
+import { parseGpxContent } from '../../lib/omnitrail/gpxParser';
+import { analyzeTrack } from '../../lib/omnitrail/trackAnalyzer';
 
 const voice = vi.hoisted(() => ({ transcribeTelegramVoice: vi.fn() }));
 const events = vi.hoisted(() => ({
@@ -35,9 +45,15 @@ vi.mock('../../lib/club/voice', () => ({
 const ENV_KEYS = [
   'CLUB_CHANNEL',
   'CLUB_SUBSCRIBERS',
+  'TELEGRAM_BOT_TOKEN',
   'TELEGRAM_ORGANIZERS',
   'TELEGRAM_SUBSCRIBERS',
 ] as const;
+
+const fixturePath = fileURLToPath(new URL('../fixtures/loop-10km.gpx', import.meta.url));
+const fixtureGpx = readFileSync(fixturePath, 'utf8');
+const fixturePoints = parseGpxContent(fixtureGpx);
+const fixtureStats = analyzeTrack(fixturePoints);
 
 let previousEnv: Record<string, string | undefined>;
 
@@ -53,8 +69,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
+  setDepsForTests(null);
   resetPublishStateForTests();
   resetPacerStateForTests();
+  resetStoreForTests();
   for (const key of ENV_KEYS) {
     const value = previousEnv[key];
     if (value === undefined) delete process.env[key];
@@ -86,6 +105,63 @@ function voiceMessage(
   return {
     ...telegramMessage(userId, '', chatType),
     raw: { voice: { file_id: `voice-${userId}`, duration } },
+  };
+}
+
+function gpxMessage(
+  userId: string,
+  caption = '',
+  fileName = 'sortie.gpx',
+  fileSize = fixtureGpx.length,
+  chatType: TelegramChatType = 'private',
+): TelegramMessage {
+  return {
+    ...telegramMessage(userId, '', chatType),
+    caption,
+    raw: {
+      document: {
+        file_id: `document-${userId}`,
+        file_name: fileName,
+        file_size: fileSize,
+      },
+    },
+  };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function telegramFetch(gpx = fixtureGpx, declaredSize = gpx.length) {
+  return vi
+    .fn()
+    .mockResolvedValueOnce(
+      json({ ok: true, result: { file_path: 'documents/sortie.gpx', file_size: declaredSize } }),
+    )
+    .mockResolvedValueOnce(new Response(gpx, { status: 200 }));
+}
+
+function gpxDeps(distanceM: number): ClubDeps {
+  return {
+    planner: {} as never,
+    transit: {
+      findStations: async () => [],
+      checkJourney: async () => ({ status: 'ok', disruptions: [], boardings: [] }),
+      nearestStation: async () => ({
+        station: {
+          id: 'stop_area:SNCF:1',
+          name: 'Chantilly - Gouvieux',
+          lat: fixturePoints[0].lat,
+          lon: fixturePoints[0].lon,
+        },
+        distanceM,
+      }),
+    },
+    weather: {} as never,
+    pacers: {} as never,
   };
 }
 
@@ -276,6 +352,132 @@ describe('telegram onMessage', () => {
       durationSeconds: 12,
     });
     expect(sendMessage).toHaveBeenCalledWith("Merci, c'est noté !");
+  });
+
+  it('stores an organizer GPX and hands the model its distance, D+ and nearest station', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    process.env.TELEGRAM_BOT_TOKEN = 'secret-token';
+    const fetchFn = telegramFetch();
+    vi.stubGlobal('fetch', fetchFn);
+    setDepsForTests(gpxDeps(0));
+    const { ctx, sendMessage } = fakeContext();
+    const message = gpxMessage('42');
+
+    const result = await onTelegramMessage(ctx, message);
+
+    expect(result?.auth?.principalId).toBe('telegram:42');
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(fetchFn.mock.calls[0][0]).toBe(
+      'https://api.telegram.org/botsecret-token/getFile?file_id=document-42',
+    );
+    expect(fetchFn.mock.calls[1][0]).toBe(
+      'https://api.telegram.org/file/botsecret-token/documents/sortie.gpx',
+    );
+
+    const id = /id ([0-9a-f-]{36})/u.exec(message.text)?.[1];
+    expect(id).toBeDefined();
+    expect(await getGpx(id as string)).toBe(fixtureGpx);
+    expect(message.text).toContain(
+      `[GPX reçu : id ${id}, ${decimal(fixtureStats.totalDistanceMeters / 1000)} km, ` +
+        `D+ ${Math.round(fixtureStats.totalElevationGain)} m, ` +
+        'départ à 0 m de la gare Chantilly - Gouvieux',
+    );
+    expect(message.raw).toHaveProperty('document');
+  });
+
+  it('appends the organizer caption to the GPX line', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    process.env.TELEGRAM_BOT_TOKEN = 'secret-token';
+    vi.stubGlobal('fetch', telegramFetch());
+    setDepsForTests(gpxDeps(350));
+    const { ctx } = fakeContext();
+    const message = gpxMessage('42', 'On part samedi à 9 h');
+
+    await onTelegramMessage(ctx, message);
+
+    expect(message.text).toContain('départ à 350 m de la gare Chantilly - Gouvieux');
+    expect(message.text.endsWith('\nOn part samedi à 9 h')).toBe(true);
+  });
+
+  it('refuses an unreadable, too small or oversized GPX in one sentence, without a turn', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    process.env.TELEGRAM_BOT_TOKEN = 'secret-token';
+
+    const cases = [
+      // Not parseable as GPX.
+      { gpx: 'ceci n’est pas un gpx', fileSize: 20 },
+      // Only one track point.
+      {
+        gpx:
+          '<?xml version="1.0"?><gpx><trk><trkseg>' +
+          '<trkpt lat="49.2" lon="2.4"><ele>50</ele></trkpt>' +
+          '</trkseg></trk></gpx>',
+        fileSize: 120,
+      },
+      // Declared size over the cap.
+      { gpx: fixtureGpx, fileSize: MAX_GPX_BYTES + 1 },
+    ];
+
+    for (const testCase of cases) {
+      const fetchFn = telegramFetch(testCase.gpx, testCase.fileSize);
+      vi.stubGlobal('fetch', fetchFn);
+      setDepsForTests(gpxDeps(0));
+      const { ctx, sendMessage } = fakeContext();
+
+      const result = await onTelegramMessage(
+        ctx,
+        gpxMessage('42', '', 'sortie.gpx', testCase.fileSize),
+      );
+
+      expect(result).toBeNull();
+      expect(sendMessage).toHaveBeenCalledWith(GPX_INVALID_REPLY);
+      if (testCase.fileSize > MAX_GPX_BYTES) {
+        expect(fetchFn).toHaveBeenCalledTimes(1);
+      }
+    }
+  });
+
+  it('denies a stranger GPX without downloading the file', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    process.env.TELEGRAM_BOT_TOKEN = 'secret-token';
+    const fetchFn = telegramFetch();
+    vi.stubGlobal('fetch', fetchFn);
+    setDepsForTests(gpxDeps(0));
+    const { ctx, sendMessage } = fakeContext();
+
+    const result = await onTelegramMessage(ctx, gpxMessage('99'));
+
+    expect(result).toBeNull();
+    expect(sendMessage).toHaveBeenCalledWith(DENIED_REPLY);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('flags a start more than 2 km from any station and still names the nearest', async () => {
+    process.env.TELEGRAM_ORGANIZERS = '42';
+    process.env.TELEGRAM_BOT_TOKEN = 'secret-token';
+    vi.stubGlobal('fetch', telegramFetch());
+    setDepsForTests(gpxDeps(3200));
+    const { ctx } = fakeContext();
+    const message = gpxMessage('42');
+
+    const result = await onTelegramMessage(ctx, message);
+
+    expect(result?.auth?.principalId).toBe('telegram:42');
+    expect(message.text).toContain('départ à 3,2 km de la gare Chantilly - Gouvieux');
+    expect(message.text).toContain('plus de 2 km');
+  });
+});
+
+describe('GPX instructions', () => {
+  it('tells the model to plan with the received GPX and ask for the date', () => {
+    const instructions = readFileSync(
+      fileURLToPath(new URL('../../agent/instructions.md', import.meta.url)),
+      'utf8',
+    );
+
+    expect(instructions).toContain('[GPX reçu');
+    expect(instructions).toContain('customGpxId');
+    expect(instructions).toMatch(/demande[^.]*date/iu);
   });
 });
 

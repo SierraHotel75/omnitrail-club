@@ -26,7 +26,11 @@ function call(): Promise<Response> {
 function deps(findStations: ClubDeps['transit']['findStations']): ClubDeps {
   return {
     planner: {} as never,
-    transit: { findStations, checkJourney: async () => ({ status: 'ok', disruptions: [], boardings: [] }) },
+    transit: {
+      findStations,
+      checkJourney: async () => ({ status: 'ok', disruptions: [], boardings: [] }),
+      nearestStation: async () => null,
+    },
     weather: {} as never,
     pacers: {} as never,
   };
