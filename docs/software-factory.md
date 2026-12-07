@@ -53,6 +53,7 @@
 - Vercel Hobby keeps logs ~30 min: run checks right after a deploy.
 - `npx vercel deploy` rewrites `.gitignore`: run `git checkout -- .gitignore` after.
 - The cheap model ignores formatting rules (`**`, ids): strip Markdown in the channel (`onTelegramReply`) instead of asking again.
+- The model ignores a "reply exactly this sentence" rule after Deny: enforce it in the channel by reading the session's last interaction (`interactions(view)` from `eve/events`).
 - Evals on `ling-3.0-flash` are flaky (MODEL_CALL_FAILED): never chain a commit after `npm run eval` without checking its exit code; re-run before judging.
 
 ## Rulings
@@ -74,12 +75,12 @@
 - [x] S08 Permissions, threats, privacy — proof: organizer allowlist `lib/club/subscribers.ts`, approvals on send tools, security audit 2026-12-07
 - [x] S09 Costs (light) — proof: README (free tiers)
 - [x] S10 Plan by batches — proof: `docs/superpowers/plans/2026-12-03-omnitrail-club.md`
-- [x] S11 Build fixes from the end-to-end run — proof: commits cf2043c, 65cefda, 3934cc4, bf19117, 7972c73, 2eebdc6, 0c32b2e, 712e643; `npm test` 191 passed, `tsc` clean, `npm run eval` 5/5
-- [x] S12 Real end-to-end tests (Telegram) — proof: 2026-12-07 on production: t01 no date → asks the date; t02 full plan; t03 trains there and back verbatim; t04 weather; t07 pacer request denied, nothing sent; t11 page 200; t12 unknown id and GPX 404; t15 health 200. t08–t10, t14 unit tests only (R3)
-- [x] S13 Security audit fixes — proof: water popup escaped, approvals on every send tool (audit 2026-12-07, unit tests in `tests/club/page.test.ts`, `tests/agent/`)
-- [~] S14 Performance (light) — built, not validated — reason: health probe 6 s cold (index load 5.6 s), page 0.6 s; no load test
+- [x] S11 Build fixes from the end-to-end run — proof: commits cf2043c, 65cefda, 3934cc4, bf19117, 7972c73, 2eebdc6, 0c32b2e, 712e643; `npm test` 195 passed (after c0b3e95), `tsc` clean, `npm run eval` 5/5
+- [x] S12 Real end-to-end tests (Telegram) — proof: 2026-12-07 on production: t01 no date → asks the date; t02 full plan; t03 trains there and back verbatim; t04 weather; t07 pacer request denied, nothing sent, bot answers the fixed sentence (commit c0b3e95, Telegram 14:14) and the next turn (weather) answers normally; t11 page 200; t12 unknown id and GPX 404; t15 health 200. t08–t10, t14 unit tests only (R3)
+- [x] S13 Security audit fixes — proof: commits 9a61a39, 7093106; water popup escaped with `escapeHtml`, `<script>` injection case in `tests/club/page.test.ts`; approvals on every send tool (`tests/agent/`)
+- [x] S14 Performance (light) — proof: 10 sequential requests on production 2026-12-07: health probe 5.6 s cold then 0.16–0.44 s; outing page 0.89 s cold then ~0.06 s. No load test (light version, size M)
 - [~] S15 Backups — built, not validated — reason: plans are disposable (re-planned in seconds); no restore tried
-- [~] S16 CI/CD, rollback — built, not validated — reason: prebuilt deploys to production work (omnitrail-club-kiig1bhtz); `vercel rollback` not tried
+- [~] S16 CI/CD, rollback — built, not validated — reason: prebuilt deploys to production work (latest omnitrail-club-yjzex8n6d); `vercel rollback` not tried, to avoid touching the live demo before submission
 - [ ] S17 Legal notices, privacy — owner to do before opening to real members
 - [x] S18 README — proof: `README.md`
 - [x] S19 Monitoring — proof: daily canary `agent/schedules/` + `GET /eve/v1/canary/health`, alert to Telegram (commits 7556dab, 20deec3)
@@ -87,4 +88,4 @@
 
 ## Bricks not run
 
-- floorplan at start — run at closing instead.
+- floorplan at start — run at closing instead: `floorplan/index.html` (local, kept out of git).
