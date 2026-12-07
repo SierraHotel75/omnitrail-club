@@ -311,17 +311,26 @@ export async function markSent(planId: string, tool: string): Promise<void> {
 }
 
 // A changed outing is a new plan: the old page must point members to the new one.
-function latestPath(day: string): string {
-  return `${LATEST_PREFIX}${safeSegment(day)}.json`;
+// Keyed by station and day: two outings from different stations the same day stay apart.
+function latestPath(stationId: string, day: string): string {
+  return `${LATEST_PREFIX}${safeSegment(stationId)}/${safeSegment(day)}.json`;
 }
 
 export async function markLatestOuting(plan: OutingPlan): Promise<void> {
-  await getBackend().put(latestPath(plan.date.slice(0, 10)), JSON.stringify({ planId: plan.id }));
+  await getBackend().put(
+    latestPath(plan.station.id, plan.date.slice(0, 10)),
+    JSON.stringify({ planId: plan.id }),
+  );
 }
 
-export async function getLatestOuting(day: string): Promise<string | null> {
-  const raw = await getBackend().get(latestPath(day));
-  return raw ? (JSON.parse(raw) as { planId: string }).planId : null;
+export async function getLatestOuting(stationId: string, day: string): Promise<string | null> {
+  // The marker only adds a banner: an unreadable one must not break the page.
+  try {
+    const raw = await getBackend().get(latestPath(stationId, day));
+    return raw ? ((JSON.parse(raw) as { planId?: string }).planId ?? null) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function clearSentMarkersForTests(): void {

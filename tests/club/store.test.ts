@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OutingPlan } from '../../lib/club/planner';
 import {
   findPendingRequestFor,
+  getLatestOuting,
   getPacerRequests,
   getPlan,
+  markLatestOuting,
   markSent,
   resetStoreForTests,
   savePacerRequests,
@@ -136,5 +138,33 @@ describe('store backend contract', () => {
     expect(stored.savedAt).toBe(1_000);
     expect((await getPacerRequests('plan-1'))?.requests['111'].answer).toBe('yes');
     expect(await findPendingRequestFor('111')).toBeUndefined();
+  });
+});
+
+describe('latest outing marker', () => {
+  afterEach(() => {
+    setStoreBackendForTests(null);
+    resetStoreForTests();
+  });
+
+  it('keeps outings from different stations on the same day apart', async () => {
+    setStoreBackendForTests(fakeBackend());
+    const chantilly = plan('plan-chantilly');
+    const senlis = { ...plan('plan-senlis'), station: { ...chantilly.station, id: 'stop_area:SNCF:87276006' } };
+
+    await markLatestOuting(chantilly);
+    await markLatestOuting(senlis);
+
+    expect(await getLatestOuting(chantilly.station.id, '2026-12-05')).toBe('plan-chantilly');
+    expect(await getLatestOuting(senlis.station.id, '2026-12-05')).toBe('plan-senlis');
+  });
+
+  it('returns null when the marker cannot be read', async () => {
+    const backend = fakeBackend();
+    setStoreBackendForTests(backend);
+    await markLatestOuting(plan('plan-1'));
+    for (const key of backend.documents.keys()) backend.documents.set(key, 'not json');
+
+    expect(await getLatestOuting('stop_area:SNCF:87686006', '2026-12-05')).toBeNull();
   });
 });

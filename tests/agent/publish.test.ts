@@ -10,7 +10,13 @@ import {
   setSenderForTests,
   wasSent,
 } from '../../lib/club/publish';
-import { getLatestOuting, savePlan, setStoreBackendForTests } from '../../lib/club/store';
+import {
+  getLatestOuting,
+  markLatestOuting,
+  resetStoreForTests,
+  savePlan,
+  setStoreBackendForTests,
+} from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
 import { ClubError, type GroupId } from '../../lib/club/types';
 
@@ -92,6 +98,7 @@ async function run<T>(result: T | Promise<T> | AsyncIterable<T>): Promise<T> {
 }
 
 beforeEach(async () => {
+  resetStoreForTests();
   process.env.CLUB_CHANNEL = 'whatsapp';
   process.env.CLUB_SUBSCRIBERS = '33612345678, +33 6 98 76 54 32';
   await savePlan(plan());
@@ -181,7 +188,17 @@ describe('publish_outing tool', () => {
   it('records the published plan as the latest outing of its day', async () => {
     await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
 
-    expect(await getLatestOuting('2026-12-13')).toBe('plan-1');
+    expect(await getLatestOuting(station.id, '2026-12-13')).toBe('plan-1');
+  });
+
+  it('restores the latest-outing marker when the plan was already sent', async () => {
+    await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
+    await markLatestOuting({ ...plan(), id: 'plan-other' });
+
+    const second = await run(publishOutingTool.execute({ planId: 'plan-1' }, {} as never));
+
+    expect(second.status).toBe('already_sent');
+    expect(await getLatestOuting(station.id, '2026-12-13')).toBe('plan-1');
   });
 
   it('returns already_sent on a second successful call without sending again', async () => {

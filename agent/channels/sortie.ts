@@ -60,7 +60,7 @@ export default defineChannel({
       if (!plan) return htmlPage(renderNotFoundPage(), 404);
 
       const trains = await loadTrains(plan);
-      const latest = await getLatestOuting(plan.date.slice(0, 10));
+      const latest = await getLatestOuting(plan.station.id, plan.date.slice(0, 10));
       const replacedBy = latest && latest !== plan.id ? latest : undefined;
       return htmlPage(renderOutingPage(plan, trains, replacedBy), 200);
     }),

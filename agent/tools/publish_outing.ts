@@ -36,6 +36,8 @@ export default defineTool({
   async execute({ planId }, ctx) {
     const plan = await requirePlan(planId);
     if (await wasSent(planId, 'publish_outing')) {
+      // A crash between markSent and markLatestOuting would otherwise leave the marker stale.
+      await markLatestOuting(plan);
       return {
         status: 'already_sent' as const,
         planId,
