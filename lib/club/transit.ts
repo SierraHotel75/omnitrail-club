@@ -194,13 +194,20 @@ export function returnTrains(opts: {
   const { dateKey, iso, minutes: afterMinutes } = parseLocalDateTime(after);
   assertInWindow(index, dateKey);
 
-  return (index.departures?.[fromId] ?? [])
-    .filter(
-      ([serviceId, departure]) =>
-        isActive(index, serviceId, dateKey) && minutesOfDay(departure) >= afterMinutes,
-    )
+  // One entry per (service, departure, arrival): keep a single train per
+  // departure, the one arriving first, then apply the limit.
+  const byDeparture = new Map<string, [string, string]>();
+  for (const [serviceId, departure, arrival] of index.departures?.[fromId] ?? []) {
+    if (!isActive(index, serviceId, dateKey)) continue;
+    if (minutesOfDay(departure) < afterMinutes) continue;
+    const kept = byDeparture.get(departure);
+    if (!kept || arrival < kept[1]) byDeparture.set(departure, [departure, arrival]);
+  }
+
+  return [...byDeparture.values()]
+    .sort(([a], [b]) => a.localeCompare(b))
     .slice(0, limit)
-    .map(([, departure, arrival]) => ({
+    .map(([departure, arrival]) => ({
       departure: `${iso}T${departure}`,
       arrival: `${iso}T${arrival}`,
     }));

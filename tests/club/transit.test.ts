@@ -159,6 +159,35 @@ describe('returnTrains', () => {
     expect(sunday.map((train) => train.departure)).toContain('2026-12-13T15:20');
   });
 
+  it('lists each departure once when the index repeats it per arrival stop', () => {
+    // The index stores one entry per (service, departure, arrival): the same
+    // return departure is repeated once per arrival stop back in Paris.
+    const duplicated: TransitIndex = {
+      ...index,
+      departures: {
+        ...index.departures,
+        'IDFM:71411': [
+          ['S_DAILY', '12:17', '13:05'],
+          ['S_DAILY', '12:17', '13:09'],
+          ['S_DAILY', '12:17', '13:14'],
+          ['S_DAILY', '13:17', '14:05'],
+        ],
+      },
+    };
+
+    const trains = returnTrains({
+      fromId: 'IDFM:71411',
+      after: '2026-12-14T12:00',
+      index: duplicated,
+      limit: 2,
+    });
+
+    expect(trains).toEqual([
+      { departure: '2026-12-14T12:17', arrival: '2026-12-14T13:05' },
+      { departure: '2026-12-14T13:17', arrival: '2026-12-14T14:05' },
+    ]);
+  });
+
   it('honours the limit', () => {
     const trains = returnTrains({
       fromId: 'IDFM:71411',
