@@ -18,9 +18,9 @@
 - Stack: eve (Vercel agent framework), TypeScript, Vercel Functions + KV, OpenRouteService, Overpass, IDFM GTFS, Open-Meteo, Telegram Bot API.
 - Work style: delegate
 - External search consent: yes, docs of the APIs in use.
-- Plan file: docs/superpowers/plans/2026-12-03-omnitrail-club.md
-- Phase: release (deployed, owner sends the submission)
-- Next action: owner reviews the recap PDF and sends the email to Rémi; push `feat/omnitrail-club` on the owner's OK.
+- Plan file: docs/superpowers/plans/2026-12-03-omnitrail-club.md; current batch plan: docs/superpowers/plans/2026-12-07-trails-and-custom-gpx.md
+- Phase: build (B1 trails/D+, B2 custom GPX)
+- Next action: B1 delegated to DeepSeek, then review, then B2.
 - Correction budget per batch: 3
 - Owner rules that override this skill: `~/.claude/CLAUDE.md` (French replies, DeepSeek delegation in T3); this run is sequential because the Telegram window is shared.
 
@@ -61,6 +61,9 @@
 - R1: Size M — public page + pacer phone numbers — cost if wrong: extra legal/monitoring steps, cheap.
 - R2: Sequential delegation, one DeepSeek task at a time, reviewed by the orchestrator before the next — Telegram is a single shared window — cost if wrong: slower run.
 - R3: No message is approved toward real pacers or members during tests — non-negotiable — cost if wrong: none; t08–t10 were run only after the owner confirmed they are the only pacer and member.
+- R5: Loop choice = distance within 10 %, then most D+, then highest trail share (ORS waytype) — owner choice 2026-12-07 — cost if wrong: re-weight the score, one function.
+- R6: Custom GPX arrives as a `.gpx` document on Telegram, not a link (Strava links need a login) — owner choice — cost if wrong: add a link fetcher later.
+- R7: B1 then B2 in sequence — both touch `lib/club/planner.ts` — cost if wrong: slower run.
 - R4: Overpass outage: add a fallback endpoint and keep the plain-language message when all fail — free public mirrors exist — cost if wrong: still no water points, same as today.
 
 ## Steps
