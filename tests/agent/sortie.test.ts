@@ -3,7 +3,7 @@ import sortie from '../../agent/channels/sortie';
 import { setDepsForTests, type ClubDeps } from '../../lib/club/deps';
 import { LOOP_OF } from '../../lib/club/pace';
 import type { GroupPace, LoopPlan, OutingPlan } from '../../lib/club/planner';
-import { resetStoreForTests, savePlan } from '../../lib/club/store';
+import { markLatestOuting, resetStoreForTests, savePlan } from '../../lib/club/store';
 import type { GroupId } from '../../lib/club/types';
 
 const gpx = `<?xml version="1.0" encoding="UTF-8"?>
@@ -131,6 +131,20 @@ describe('sortie channel', () => {
     expect(html).toContain('Chantilly-Gouvieux');
     expect(html).toContain('Easy');
     expect(html).toContain('16 h 05');
+  });
+
+  it('points an outdated page to the outing republished the same day', async () => {
+    setDepsForTests(stubDeps());
+    await savePlan(plan());
+    await savePlan({ ...plan(), id: 'plan-2', date: '2026-12-13T09:30' });
+    await markLatestOuting({ ...plan(), id: 'plan-2', date: '2026-12-13T09:30' });
+
+    const old = await (await call('/eve/v1/sortie/:id', { id: 'plan-1' })).text();
+    const current = await (await call('/eve/v1/sortie/:id', { id: 'plan-2' })).text();
+
+    expect(old).toContain('Cette sortie a été modifiée');
+    expect(old).toContain('href="/eve/v1/sortie/plan-2"');
+    expect(current).not.toContain('Cette sortie a été modifiée');
   });
 
   it('serves a GPX attachment for a known loop', async () => {

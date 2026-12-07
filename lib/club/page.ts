@@ -230,6 +230,7 @@ a { color: var(--accent); }
 .stops li:last-child, .trains li:last-child { border-bottom: 0; }
 .stops span:first-child { overflow-wrap: anywhere; }
 .muted { color: var(--muted); }
+.replaced { padding: 12px 14px; border: 2px solid currentColor; border-radius: 8px; font-weight: 600; }
 .table { width: 100%; border-collapse: collapse; margin-top: 4px; }
 .table thead { display: none; }
 .table tbody tr {
@@ -435,7 +436,11 @@ function renderLoops(plan: OutingPlan): string {
     .join('\n');
 }
 
-export function renderOutingPage(plan: OutingPlan, trains: OutingPageTrains): string {
+export function renderOutingPage(
+  plan: OutingPlan,
+  trains: OutingPageTrains,
+  replacedBy?: string,
+): string {
   const title = `${plan.station.name} — ${formatDay(plan.date)}`;
   const mapData = scriptJson(plan.loops.map(mapLoop));
   const mapScript = MAP_SCRIPT.replace('CENTER_LAT, CENTER_LON', `${plan.station.lat}, ${plan.station.lon}`);
@@ -452,6 +457,7 @@ export function renderOutingPage(plan: OutingPlan, trains: OutingPageTrains): st
 </head>
 <body>
 <main>
+${replacedBy ? `<p class="replaced" role="alert">Cette sortie a été modifiée. <a href="/eve/v1/sortie/${encodeURIComponent(replacedBy)}">Voir la version à jour</a></p>` : ''}
 <header>
 <h1>${escapeHtml(plan.station.name)}</h1>
 <p class="subtitle">${escapeHtml(formatDay(plan.date))} · départ ${escapeHtml(formatTime(plan.date))}</p>

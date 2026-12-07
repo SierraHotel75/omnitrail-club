@@ -14,6 +14,7 @@ const PLAN_PREFIX = 'club/plans/';
 const PACER_PREFIX = 'club/pacers/';
 const ANSWER_PREFIX = 'club/answers/';
 const SENT_PREFIX = 'club/sent/';
+const LATEST_PREFIX = 'club/latest/';
 export const TRANSIT_INDEX_BLOB_PATH = 'club/transit-index.json';
 
 function planPath(id: string): string {
@@ -307,6 +308,20 @@ export async function wasSent(planId: string, tool: string): Promise<boolean> {
 
 export async function markSent(planId: string, tool: string): Promise<void> {
   await getBackend().put(sentPath(tool, planId), JSON.stringify({ sentAt: Date.now() }));
+}
+
+// A changed outing is a new plan: the old page must point members to the new one.
+function latestPath(day: string): string {
+  return `${LATEST_PREFIX}${safeSegment(day)}.json`;
+}
+
+export async function markLatestOuting(plan: OutingPlan): Promise<void> {
+  await getBackend().put(latestPath(plan.date.slice(0, 10)), JSON.stringify({ planId: plan.id }));
+}
+
+export async function getLatestOuting(day: string): Promise<string | null> {
+  const raw = await getBackend().get(latestPath(day));
+  return raw ? (JSON.parse(raw) as { planId: string }).planId : null;
 }
 
 export function clearSentMarkersForTests(): void {

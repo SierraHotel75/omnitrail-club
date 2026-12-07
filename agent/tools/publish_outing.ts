@@ -10,7 +10,7 @@ import {
   sendToSubscribers,
   wasSent,
 } from '../../lib/club/publish';
-import { getCachedPlan } from '../../lib/club/store';
+import { getCachedPlan, markLatestOuting } from '../../lib/club/store';
 import { getSubscribers } from '../../lib/club/subscribers';
 import { afterPublish } from '../schedules/outing-checks';
 
@@ -50,6 +50,7 @@ export default defineTool({
       formatOutingPlan(plan, outingUrl(plan.id)),
     );
     await markSent(planId, 'publish_outing');
+    await markLatestOuting(plan);
     let checks: 'scheduled' | 'failed' = 'scheduled';
     try {
       await afterPublish(plan);

@@ -7,7 +7,7 @@ import {
   type OutingPageTrains,
 } from '../../lib/club/page';
 import type { OutingPlan } from '../../lib/club/planner';
-import { getPlan } from '../../lib/club/store';
+import { getLatestOuting, getPlan } from '../../lib/club/store';
 import type { JourneyCheck, ReturnTrain } from '../../lib/club/transit';
 
 const HTML_HEADERS = {
@@ -60,7 +60,9 @@ export default defineChannel({
       if (!plan) return htmlPage(renderNotFoundPage(), 404);
 
       const trains = await loadTrains(plan);
-      return htmlPage(renderOutingPage(plan, trains), 200);
+      const latest = await getLatestOuting(plan.date.slice(0, 10));
+      const replacedBy = latest && latest !== plan.id ? latest : undefined;
+      return htmlPage(renderOutingPage(plan, trains, replacedBy), 200);
     }),
 
     GET('/eve/v1/sortie/:id/gpx/:loop', async (_request, { params }) => {
